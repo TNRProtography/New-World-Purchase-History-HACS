@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.1.3, experimental.** It has signed in to the real site and fetched in-store shops with their items and pictures. How long a sign-in lasts before New World asks for a new one is not known yet.
+**Status: version 0.2.0, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, but **it has not yet been tried against the real Club+**.
 
 ## What you get
 
@@ -62,34 +62,37 @@ The integration's icon shows on Home Assistant 2026.3 or newer. The icon is a pl
 
 ## Set up an account
 
-You need a computer with Chrome or Edge. You don't choose a store: every shop made with your Club+ card is found.
+You don't choose a store: every shop made with your Club+ card is found.
 
-In Home Assistant go to **Settings, Devices and services, Add integration** and search for **New World**. The form asks for three things: a name for the account, the date to start from, and a sign-in line from your browser. The form itself lists these steps for the sign-in line:
+In Home Assistant go to **Settings, Devices and services, Add integration** and search for **New World**. Pick how to sign in:
 
-1. Go to newworld.co.nz and sign in.
-2. Press **F12**, then click the **Network** tab.
-3. In the **Filter** box type `get-current-user`, then press **F5**.
-4. Click the `get-current-user` line, then the **Headers** tab.
-5. Scroll down to **Request Headers** and find **Cookie**.
-6. Right-click its value, choose **Copy value**, and paste it into the form.
+**With your Club+ email and password (recommended).** Give the account a name, the date to start from, and the email and password you use at newworld.co.nz. Home Assistant signs in the way the website does: it asks Club+ (the login New World, PAK'nSAVE and Four Square share) to check the password, and New World then starts a session. When New World ends that session, Home Assistant signs in again by itself. If Club+ asks for a verification code, the form asks you for it.
 
-Shortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that. Only the sign-in line is taken from it.
+How the password is treated:
 
-Treat the sign-in line like a password: paste it only into Home Assistant.
+- It is stored in Home Assistant's own storage, like other integrations' passwords, and sent only to Club+.
+- It is sent when you press Submit, and after that only when Club+ has forgotten the sign-in altogether. Left alone, it is never sent more than once in 30 minutes, and not for 3 hours after Club+ says "too many attempts".
+- If Club+ ever says the password is wrong, or wants a code, Home Assistant stops and asks you. It does not try again by itself.
+- If Club+ or New World puts up a "prove you're a human" check, the integration says so and stops. It does not try to get round it.
 
-The form signs in, lists your shops and opens one before it saves. If something fails it says which step and why, in a line you can pass on.
+**With a sign-in line copied from your browser.** The fallback if the password way doesn't work for you. You need a computer with Chrome or Edge, and New World ends this kind of sign-in after a while, so you will be asked for a new line now and then. The form lists the steps: sign in at newworld.co.nz in a private window, press **F12**, open **Network**, filter for `get-current-user`, press **F5**, and copy the **Cookie** value from the request's headers (or use **Copy as cURL (bash)** on that line). Then close the private window without logging out. Treat the line like a password: paste it only into Home Assistant.
 
-To add another person, sign in as them in the browser and add the integration again.
+Either way, the form signs in, lists your shops and opens one before it saves. If something fails it says which step and why, in a line you can pass on. That line never contains your password or a sign-in.
+
+To add another person, add the integration again with their details.
 
 ## Changing things later
 
 **Settings, Devices and services, New World, Configure** lets you change the start date and how often it checks (every 15 minutes unless changed). Moving the date earlier brings in older shops at the next check.
 
-If New World stops accepting the saved sign-in, Home Assistant shows "Sign in again" and asks for a fresh sign-in line.
+If Home Assistant can no longer sign in, it shows "Sign in again" and says what happened. For an account that uses a browser's sign-in line, one refusal isn't enough for that: it has to be refused three checks in a row over at least 20 minutes. What was already fetched stays on show meanwhile. "Sign in again" is also where you switch an account from a sign-in line to email and password: your shops so far are kept.
+
+The "Shops kept" sensor says how the account signs in, how long the sign-in has lasted, how many times Home Assistant has signed itself in since it started, and the reason for the last problem.
 
 ## Good to know
 
 - At most 8 new shops are fetched per check, a second apart, and 200 shops are kept per account.
 - A shop whose items won't load is retried on the next two checks, then kept as a summary without items.
-- Nothing shown in Home Assistant contains your customer number or the sign-in line. Diagnostics leave them out too.
-- The sign-in line is stored in Home Assistant's own storage, like other integrations' passwords.
+- Nothing shown in Home Assistant contains your customer number, email, password or sign-in. Diagnostics leave them out too.
+- The password, or the sign-in line, is stored in Home Assistant's own storage, like other integrations' passwords.
+- Each account is given a random device id when it is set up, as the Club+ login page gives each browser one. It is kept so that Club+ sees the same "browser" every time.

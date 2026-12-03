@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 from datetime import date, datetime, timedelta
 
@@ -14,9 +15,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import NewWorldAuthError, NewWorldClient, NewWorldError
+from .api import NewWorldAuthError, NewWorldClient, NewWorldError, NewWorldSignInError
 from .const import (
     CONF_COOKIE,
+    CONF_EMAIL,
     CONF_HOURS,
     CONF_MINUTES,
     CONF_SINCE,
@@ -27,6 +29,8 @@ from .const import (
     MAX_NEW_PER_REFRESH,
     MAX_STORED,
     MIN_MINUTES,
+    REFUSALS_BEFORE_ASKING,
+    REFUSED_FOR_MINUTES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,27 +75,61 @@ class NewWorldCoordinator(DataUpdateCoordinator[list[dict]]):
         self._primed = False
         self._fails: dict[str, int] = {}
         self.last_problem: str | None = None
+        self._refused = 0                            # checks in a row that New World refused
+        self._refused_since: datetime | None = None
+        self.signed_in_at: datetime | None = None    # first check that worked with this sign-in
+        self.last_ok: datetime | None = None         # latest check that worked
 
     @staticmethod
     def cookie_mark(cookie: str) -> str:
         return hashlib.sha256(cookie.encode()).hexdigest()[:16]
 
-    async def async_load(self) -> str | None:
-        """Read what was kept. Returns the refreshed sign-in if it still belongs to the one in the settings."""
+    def mark(self) -> str:
+        """Ties what is kept to the sign-in in the settings, so that a new sign-in starts clean."""
+        d = self.config_entry.data
+        cookie, email = d.get(CONF_COOKIE) or "", d.get(CONF_EMAIL) or ""
+        return self.cookie_mark(f"{cookie}|{email}" if email else cookie)
+
+    def _sign_in_now(self) -> tuple[str, str]:
+        return self.client.cookie, json.dumps(self.client.club, sort_keys=True)
+
+    async def async_load(self) -> tuple[str, dict | None] | None:
+        """Read what was kept. Returns the sign-in as it last stood (New World's part and the Club+ part),
+        if it still belongs to the sign-in in the settings."""
         saved = await self._store.async_load() or {}
         self.orders = saved.get("orders", {})
         self._primed = bool(saved.get("primed"))
-        if saved.get("cookie_from") == self.cookie_mark(self.config_entry.data[CONF_COOKIE]):
-            return saved.get("cookie_now")
+        if saved.get("cookie_from") == self.mark() and "cookie_now" in saved:
+            self._refused = int(saved.get("refused") or 0)
+            self._refused_since = dt_util.parse_datetime(saved.get("refused_since") or "")
+            self.signed_in_at = dt_util.parse_datetime(saved.get("signed_in_at") or "")
+            self.last_ok = dt_util.parse_datetime(saved.get("last_ok") or "")
+            return saved.get("cookie_now") or "", saved.get("club_now")
         return None
+
+    def lasted(self) -> str | None:
+        """How long this sign-in has kept working, in words."""
+        if not (self.signed_in_at and self.last_ok):
+            return None
+        days, rest = divmod(int((self.last_ok - self.signed_in_at).total_seconds() // 60), 1440)
+        hours, minutes = divmod(rest, 60)
+        said = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in ((days, "day"), (hours, "hour")) if n]
+        if not days and (minutes or not hours):
+            said.append(f"{minutes} minute{'' if minutes == 1 else 's'}")
+        return " ".join(said)
 
     async def _async_save(self) -> None:
         await self._store.async_save(
             {
                 "orders": self.orders,
                 "primed": self._primed,
-                "cookie_from": self.cookie_mark(self.config_entry.data[CONF_COOKIE]),
+                "cookie_from": self.mark(),
                 "cookie_now": self.client.cookie,
+                "club_now": self.client.club,
+                "refused": self._refused,
+                "refused_since": self._refused_since.isoformat() if self._refused_since else None,
+                "signed_in_at": self.signed_in_at.isoformat() if self.signed_in_at else None,
+                "last_ok": self.last_ok.isoformat() if self.last_ok else None,
             }
         )
 
@@ -109,6 +147,7 @@ class NewWorldCoordinator(DataUpdateCoordinator[list[dict]]):
         return sorted(self.orders.values(), key=lambda o: _when(o) or epoch, reverse=True)
 
     async def _async_update_data(self) -> list[dict]:
+        before = self._sign_in_now()
         try:
             since = self.since()
             listed = await self.client.async_list_orders(since=since, known=set(self.orders))
@@ -138,12 +177,39 @@ class NewWorldCoordinator(DataUpdateCoordinator[list[dict]]):
                     continue
                 self.orders[oid] = order
                 added.append(order)
+        except NewWorldSignInError as err:
+            # The email and password themselves were turned down, or Club+ wants a code. Only the person can
+            # fix that, and trying again would mean sending the password again, so ask straight away.
+            said = str(err).rstrip(".") + "."
+            if lasted := self.lasted():
+                said += f" This sign-in had worked for {lasted}."
+            self.last_problem = said
+            await self._async_save()
+            raise ConfigEntryAuthFailed(said) from err
         except NewWorldAuthError as err:
-            self.last_problem = str(err)
-            raise ConfigEntryAuthFailed(str(err)) from err
+            now = dt_util.utcnow()
+            self._refused += 1
+            self._refused_since = self._refused_since or now
+            said = str(err).rstrip(".") + "."
+            if lasted := self.lasted():
+                said += f" This sign-in had worked for {lasted}."
+            self.last_problem = said
+            await self._async_save()
+            # One refusal can be a bad moment at New World's end, and a fresh sign-in is a chore to fetch,
+            # so the saved one is only given up on once it has been refused several times over a while.
+            if self._refused >= REFUSALS_BEFORE_ASKING and now - self._refused_since >= timedelta(minutes=REFUSED_FOR_MINUTES):
+                raise ConfigEntryAuthFailed(said) from err
+            raise UpdateFailed(f"{said} Trying again before asking for a new sign-in.") from err
         except NewWorldError as err:
             self.last_problem = str(err)
+            if self._sign_in_now() != before:
+                await self._async_save()   # the sign-in was renewed before the check failed: don't lose it
             raise UpdateFailed(str(err)) from err
+
+        now = dt_util.utcnow()
+        self._refused, self._refused_since = 0, None
+        self.signed_in_at = self.signed_in_at or now
+        self.last_ok = now
 
         if len(self.orders) > MAX_STORED:
             keep = {o["order_id"] for o in self.sorted_orders()[:MAX_STORED]}

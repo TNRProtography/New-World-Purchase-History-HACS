@@ -14,7 +14,19 @@ from urllib.parse import quote
 import aiohttp
 from yarl import URL
 
-from .const import DEFAULT_TOKEN_URL, IMAGE_URL, MAX_PAGES, USER_AGENT
+from .const import (
+    CLUB_BANNER,
+    CLUB_CHANNEL,
+    DEFAULT_CLUB_API,
+    DEFAULT_CLUB_KEY_URL,
+    DEFAULT_SSO_URL,
+    DEFAULT_TOKEN_URL,
+    IMAGE_URL,
+    MAX_PAGES,
+    PASSWORD_EVERY_MINUTES,
+    PASSWORD_HOLD_MINUTES,
+    USER_AGENT,
+)
 
 TIME_KEYS = ("orderTimestamp", "orderDate", "orderedAt", "timestamp", "createdAt", "date")
 TOKEN_KEYS = ("access_token", "accessToken")
@@ -26,6 +38,22 @@ class NewWorldError(Exception):
 
 class NewWorldAuthError(NewWorldError):
     """New World no longer accepts the sign-in."""
+
+
+class NewWorldSignInError(NewWorldAuthError):
+    """Signing in with the email and password can't go on without the person. Trying again by itself won't help."""
+
+
+class WrongPassword(NewWorldSignInError):
+    """Club+ says the email or password is wrong."""
+
+
+class CodeNeeded(NewWorldSignInError):
+    """Club+ wants a verification code as well as the password."""
+
+
+class WrongCode(NewWorldSignInError):
+    """Club+ didn't accept the verification code."""
 
 
 _CURL_COOKIE = (
@@ -217,13 +245,270 @@ def _jwt_expiry(token: str) -> float | None:
         return None
 
 
-def _check_blocked(status: int, text: str, what: str) -> None:
+def _check_blocked(status: int, text: str, what: str, who: str = "New World") -> None:
     """A web page instead of data on a refusal is the site's robot check, not a problem with the sign-in."""
     if status in (403, 429, 503) and text.lstrip()[:1] == "<":
         raise NewWorldError(
-            f"{what}: New World's site turned the request away ({status}) with a web page, "
+            f"{what}: {who}'s site turned the request away ({status}) with a web page, "
             "which usually means it will only talk to a real browser"
         )
+
+
+def _said(data: Any) -> str:
+    """The reason a refusal gave, if it gave one: an error code or a short message, never a key."""
+    for key in ("code", "errorCode", "faultstring", "message", "error"):
+        v = _find(data, (key,))
+        if isinstance(v, str) and v:
+            return " ".join(v.split())[:80]
+    return ""
+
+
+class ClubPlus:
+    """Signs in to Club+ (the login New World, PAK'nSAVE and Four Square share) with an email and password,
+    making the same requests its own login page makes, and hands out the one-time code that New World swaps
+    for a signed-in session. The password is sent to Club+ and nowhere else."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        email: str,
+        password: str,
+        device_id: str,
+        tokens: dict | None = None,
+        key_url: str = DEFAULT_CLUB_KEY_URL,
+        api: str = DEFAULT_CLUB_API,
+        careful: bool = True,
+    ) -> None:
+        self._session = session
+        self._email = (email or "").strip()
+        self._password = password or ""
+        self._device = device_id
+        self._key_url = key_url
+        self._api = api.rstrip("/")
+        self._site = URL(key_url).origin()
+        # Unattended (careful) the password is never sent twice in a short while, whatever goes wrong.
+        # In the setup form the person is there and has just typed it, so it is sent when they press Submit.
+        self._careful = careful
+        t = tokens or {}
+        self._access: str | None = t.get("access") or None
+        self._refresh: str | None = t.get("refresh") or None
+        self._pw_at = float(t.get("pw_at") or 0)      # when the password was last sent
+        self._hold = float(t.get("hold") or 0)        # don't send it again before this
+        # Set, unattended, once Club+ has turned the password down or asked for a code: from then on the
+        # password is not sent again until the person has signed in afresh.
+        self._stuck: str | None = t.get("stuck") or None
+        self._key: str | None = None                  # the login page's short-lived pass
+        self._key_exp = 0.0
+        self._cookies: dict[str, dict[str, str]] = {}
+        self._half: str | None = None                 # set while Club+ is waiting for a code
+        self._phv: str | None = None
+
+    @property
+    def tokens(self) -> dict:
+        """The Club+ sign-in as it stands now, to keep between restarts. Treat it like a password."""
+        return {
+            "access": self._access,
+            "refresh": self._refresh,
+            "pw_at": self._pw_at,
+            "hold": self._hold,
+            "stuck": self._stuck,
+        }
+
+    async def _ask(
+        self, what: str, method: str, url: str, body: dict | None = None, bearer: str | None = None, device: bool = False
+    ) -> tuple[int, Any]:
+        u = URL(url, encoded=True)
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-NZ,en;q=0.9",
+            "Referer": f"{self._site}/",
+        }
+        if u.origin() != self._site:
+            headers["Origin"] = str(self._site)
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        if device:
+            headers["x-device-id"] = self._device
+        jar = self._cookies.setdefault(u.host or "", {})
+        if jar:
+            headers["Cookie"] = cookie_line(jar)
+        try:
+            async with self._session.request(
+                method, u, headers=headers, json=body, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)
+            ) as resp:
+                for name, morsel in resp.cookies.items():
+                    if morsel.value:
+                        jar[name] = morsel.value
+                    else:
+                        jar.pop(name, None)
+                status, text = resp.status, await resp.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise NewWorldError(f"{what}: couldn't reach {u.host} ({type(err).__name__})") from err
+        _check_blocked(status, text, what, "Club+")
+        try:
+            return status, json.loads(text) if text.strip() else None
+        except ValueError:
+            return status, None
+
+    async def _pass(self, fresh: bool = False) -> str:
+        """The short-lived pass Club+'s login page is handed before anyone has signed in."""
+        if not fresh and self._key and time.time() < self._key_exp - 60:
+            return self._key
+        what = "getting ready to sign in to Club+"
+        status, data = await self._ask(what, "GET", self._key_url)
+        token = _find(data, TOKEN_KEYS) if status == 200 else None
+        if not isinstance(token, str) or not token:
+            raise NewWorldError(f"{what}: its login page answered {status} and gave no pass")
+        try:
+            life = float(_find(data, ("expires_in",)) or 900)
+        except (TypeError, ValueError):
+            life = 900.0
+        self._key, self._key_exp = token, time.time() + max(60.0, min(life, 900.0))  # the page itself renews every 15 minutes
+        return token
+
+    async def _password_login(self) -> None:
+        if self._careful and self._stuck:
+            raise NewWorldSignInError(self._stuck)
+        try:
+            await self._send_password()
+        except NewWorldSignInError as err:
+            if self._careful:
+                self._stuck = str(err)
+            raise
+
+    async def _send_password(self) -> None:
+        if not (self._email and self._password):
+            raise NewWorldSignInError("no email and password are saved for this account")
+        now = time.time()
+        if self._careful and now < self._hold:
+            raise NewWorldError(
+                "Club+ said there had been too many sign-in attempts, so the password is not being sent again for a while"
+            )
+        if self._careful and now - self._pw_at < PASSWORD_EVERY_MINUTES * 60:
+            raise NewWorldError(
+                "the password was sent to Club+ a short while ago and the sign-in has stopped working again, "
+                "so it is not being sent again yet"
+            )
+        what = "signing in to Club+"
+        status, data = 0, None
+        for attempt in (0, 1):
+            self._pw_at = time.time()
+            status, data = await self._ask(
+                what,
+                "POST",
+                f"{self._api}/user/login",
+                {"email": self._email, "password": self._password, "source": CLUB_CHANNEL},
+                bearer=await self._pass(fresh=bool(attempt)),
+                device=True,
+            )
+            # The pass can be turned away at the door, before the password is looked at: fetch a new pass, try once more.
+            if status == 401 and attempt == 0 and isinstance(data, dict) and "fault" in data:
+                continue
+            break
+        said = _said(data)
+        if status == 401:
+            if said == "INVALID_EMAIL_OR_PASSWORD":
+                raise WrongPassword("Club+ says the email or password is wrong")
+            raise NewWorldSignInError(f"Club+ refused the sign-in (401{', ' + said if said else ''})")
+        if status in (403, 429):
+            self._hold = time.time() + PASSWORD_HOLD_MINUTES * 60
+            raise NewWorldError("Club+ says there have been too many sign-in attempts. Wait a while before trying again")
+        if status != 200 or not isinstance(data, dict):
+            raise NewWorldError(f"{what}: it answered {status}{', ' + said if said else ''}")
+        access = data.get("access_token")
+        if data.get("isTFARequired"):
+            self._access = self._refresh = None
+            self._half, self._phv = access, data.get("phvToken")
+            raise CodeNeeded("Club+ wants a verification code as well as the password")
+        if not data.get("isEmailVerified") and (data.get("verifyEmailToken") or not data.get("refresh_token")):
+            raise NewWorldSignInError(
+                "Club+ wants this email address confirmed before it will sign in. Sign in once at newworld.co.nz, "
+                "do what it asks, then try again here"
+            )
+        if not isinstance(access, str) or not access:
+            raise NewWorldError(f"{what}: no sign-in came back. The answer looks like {shape(data)}")
+        self._access, self._refresh = access, data.get("refresh_token") or None
+
+    @property
+    def waiting_for_code(self) -> bool:
+        return bool(self._half)
+
+    async def async_finish_code(self, code: str) -> None:
+        """Give Club+ the verification code it sent, to finish a sign-in that asked for one."""
+        if not self._half:
+            raise NewWorldSignInError("Club+ isn't waiting for a code any more. Start the sign-in again")
+        if not self._phv:
+            what = "asking Club+ to send a code"
+            status, data = await self._ask(what, "POST", f"{self._api}/user/tfa/send-code", bearer=self._half, device=True)
+            self._phv = _find(data, ("phvToken",)) if status == 200 else None
+            if not self._phv:
+                raise NewWorldError(f"{what}: it answered {status}")
+        status, data = await self._ask(
+            "giving Club+ the code",
+            "POST",
+            f"{self._api}/user/tfa/login",
+            {"code": re.sub(r"\s", "", code or ""), "phvToken": self._phv},
+            bearer=self._half,
+            device=True,
+        )
+        if status == 410:
+            self._half = self._phv = None
+            raise NewWorldSignInError("that code has expired or been locked. Start the sign-in again to get a new one")
+        if status != 200 or not isinstance(data, dict) or not data.get("access_token"):
+            raise WrongCode("Club+ didn't accept that code")
+        self._access, self._refresh = data["access_token"], data.get("refresh_token") or None
+        self._half = self._phv = None
+
+    async def _renew(self) -> bool:
+        """Swap the long-lived half of the Club+ sign-in for a fresh one, as the login page does. No password involved."""
+        if not self._refresh:
+            return False
+        what = "renewing the Club+ sign-in"
+        status, data = 0, None
+        for attempt in (0, 1):
+            status, data = await self._ask(
+                what,
+                "POST",
+                f"{self._api}/user/login/refresh",
+                {"refreshToken": self._refresh},
+                bearer=await self._pass(fresh=bool(attempt)),
+            )
+            # a pass turned away at the door says nothing about the sign-in itself: fetch a new pass, try once more
+            if not (status == 401 and attempt == 0 and isinstance(data, dict) and "fault" in data):
+                break
+        if status == 200 and isinstance(data, dict) and data.get("access_token"):
+            self._access, self._refresh = data["access_token"], data.get("refresh_token") or self._refresh
+            return True
+        if status in (400, 401, 403, 404):
+            self._access = self._refresh = None
+            return False
+        raise NewWorldError(f"{what}: it answered {status}")
+
+    async def async_code(self) -> str:
+        """A one-time code New World will swap for a signed-in session. Uses the saved Club+ sign-in while it
+        lasts, renews it when it has gone stale, and only falls back to the password when neither works."""
+        used_password = False
+        what = "asking Club+ for a code"
+        for _ in range(3):
+            if not self._access and not await self._renew():
+                if used_password:
+                    break
+                await self._password_login()
+                used_password = True
+            status, data = await self._ask(
+                what, "POST", f"{self._api}/user/token/secure", {"banner": CLUB_BANNER, "source": CLUB_CHANNEL}, bearer=self._access
+            )
+            if status == 200:
+                code = _find(data, ("secure_token",))
+                if not code:
+                    raise NewWorldError(f"{what}: none came back. The answer looks like {shape(data)}")
+                return str(code)
+            if status == 401:
+                self._access = None        # gone stale: renew it (or sign in) and ask again
+                continue
+            raise NewWorldError(f"{what}: it answered {status}{', ' + _said(data) if _said(data) else ''}")
+        raise NewWorldAuthError("Club+ kept turning away the sign-in it had only just given")
 
 
 class NewWorldClient:
@@ -236,11 +521,16 @@ class NewWorldClient:
         list_url: str,
         order_url: str,
         token_url: str = DEFAULT_TOKEN_URL,
+        login: ClubPlus | None = None,
+        sso_url: str = DEFAULT_SSO_URL,
     ) -> None:
         self._session = session
         self._cookies = parse_cookie(cookie)
-        if not self._cookies:
+        self._login = login                # set when this person signs in with an email and password
+        if not self._cookies and not login:
             raise NewWorldAuthError("what was pasted has no sign-in line in it")
+        self._sso_url = (sso_url or DEFAULT_SSO_URL).strip()
+        self.sign_ins = 0                  # times this has signed itself in since Home Assistant started
         self._list_url = list_url.strip()
         self._order_tpl = order_template(order_url)
         self._encode_slash = "%2F" in order_url.upper()
@@ -258,6 +548,50 @@ class NewWorldClient:
     def cookie(self) -> str:
         """The sign-in as it stands now (New World may refresh it as we go)."""
         return cookie_line(self._cookies)
+
+    @property
+    def club(self) -> dict | None:
+        """The Club+ sign-in as it stands now, or None for a person who signs in with a browser's sign-in line."""
+        return self._login.tokens if self._login else None
+
+    async def async_finish_code(self, code: str) -> None:
+        """Pass on the verification code Club+ asked for during a sign-in."""
+        if not self._login:
+            raise NewWorldSignInError("no Club+ sign-in is under way. Start again")
+        await self._login.async_finish_code(code)
+
+    async def async_sign_in(self) -> None:
+        """Start a fresh New World session from the Club+ sign-in, as the website does when its login page hands back."""
+        if not self._login:
+            raise NewWorldAuthError("no email and password are saved, so Home Assistant can't sign in again by itself")
+        code = await self._login.async_code()
+        self._cookies, self._token, self._last_refusal = {}, None, ""
+        self._replaced.clear()
+        try:
+            # arrive as a visitor first, as a browser has by the time the login page hands back
+            await self._get(self._token_url, bearer=False, method=self._token_methods[0])
+        except NewWorldError:
+            pass
+        what = "finishing the sign-in at New World"
+        url = str(URL(self._sso_url).update_query(code=code))
+        status, text = await self._get(url, bearer=False, method="POST", body={"code": code})
+        if status == 405:
+            status, text = await self._get(url, bearer=False, method="GET")
+        _check_blocked(status, text, what)
+        try:
+            said = json.loads(text)
+        except ValueError:
+            said = None
+        inner = said.get("statusCode") if isinstance(said, dict) else None
+        if 409 in (status, inner):
+            raise NewWorldError(f"{what}: New World says this account is still being set up. Try again in a little while")
+        if status >= 400 or (isinstance(inner, int) and inner != 200):
+            why = _said(said) or " ".join(text.split())[:80]
+            raise NewWorldAuthError(
+                f"{what}: New World didn't accept the code from Club+ ({inner or status}){', it said “' + why + '”' if why else ''}"
+            )
+        self._replaced.clear()
+        self.sign_ins += 1
 
     def _same_site(self, url: URL) -> bool:
         return url.origin() == self._site
@@ -277,7 +611,7 @@ class NewWorldClient:
         ]
         return "; ".join(x for x in parts if x)
 
-    async def _get(self, url: str, bearer: bool, method: str = "GET") -> tuple[int, str]:
+    async def _get(self, url: str, bearer: bool, method: str = "GET", body: dict | None = None) -> tuple[int, str]:
         u = URL(url, encoded=True)
         headers = {
             "User-Agent": USER_AGENT,
@@ -287,13 +621,13 @@ class NewWorldClient:
         }
         if self._takes_cookies(u):
             headers["Cookie"] = cookie_line(self._cookies)
-        if not self._same_site(u):
-            headers["Origin"] = str(self._site)
+        if not self._same_site(u) or body is not None:
+            headers["Origin"] = str(self._site)   # a browser names the page it is on when it sends something
         if bearer:
             headers["Authorization"] = f"Bearer {await self._bearer()}"
         try:
             async with self._session.request(
-                method, u, headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)
+                method, u, headers=headers, json=body, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)
             ) as resp:
                 if self._takes_cookies(u):
                     for name, morsel in resp.cookies.items():
@@ -318,7 +652,9 @@ class NewWorldClient:
                 break
         _check_blocked(status, text, "asking for a key")
         if status in (401, 403) or 300 <= status < 400:  # a redirect here means "go and sign in"
-            raise NewWorldAuthError(f"New World refused the sign-in when asked for a key ({status})")
+            self._token = None
+            self._last_refusal = " ".join(text.split())[:120] if text.lstrip()[:1] in ("{", "[") else ""
+            raise NewWorldAuthError(f"New World refused the sign-in when asked for a key ({status}). {self._why()}")
         if status >= 400:
             raise NewWorldError(f"asking for a key: New World answered {status}")
         try:
@@ -332,6 +668,23 @@ class NewWorldClient:
         return token
 
     async def _json(self, url: str, what: str) -> Any:
+        """Fetch one address. A person who signs in with an email and password is signed in again, once,
+        if New World has ended the session; anyone else gets the refusal passed up."""
+        fresh = False
+        if self._login and not self._cookies:
+            await self.async_sign_in()
+            fresh = True
+        try:
+            return await self._json_once(url, what)
+        except NewWorldSignInError:
+            raise
+        except NewWorldAuthError:
+            if not self._login or fresh:
+                raise
+        await self.async_sign_in()
+        return await self._json_once(url, what)
+
+    async def _json_once(self, url: str, what: str) -> Any:
         """Fetch one address, trying the ways a browser might be let in."""
         same = self._same_site(URL(url, encoded=True))
         # On the website itself the cookie may be enough; elsewhere a key is needed, and a stale one is replaced once.

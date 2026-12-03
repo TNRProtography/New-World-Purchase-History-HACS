@@ -37,6 +37,11 @@ class _Base(CoordinatorEntity[NewWorldCoordinator], SensorEntity):
         )
 
     @property
+    def available(self) -> bool:
+        # what was found earlier is still true when one check fails
+        return self.coordinator.data is not None
+
+    @property
     def orders(self) -> list[dict]:
         return self.coordinator.data or []
 
@@ -88,6 +93,11 @@ class ShopsKept(_Base):
         return {
             "since": self.coordinator.since().date().isoformat(),
             "problem": self.coordinator.last_problem,
+            "signs_in_with": "email and password" if self.coordinator.client.club is not None else "a line from the browser",
+            "signed_itself_in": self.coordinator.client.sign_ins,
+            "signed_in_since": self.coordinator.signed_in_at.isoformat() if self.coordinator.signed_in_at else None,
+            "last_worked": self.coordinator.last_ok.isoformat() if self.coordinator.last_ok else None,
+            "sign_in_has_lasted": self.coordinator.lasted(),
             "shops": [
                 {k: o.get(k) for k in ("id", "time", "store", "source", "total", "item_count")}
                 for o in self.orders[:20]

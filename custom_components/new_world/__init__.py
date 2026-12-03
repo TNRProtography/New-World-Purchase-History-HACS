@@ -13,14 +13,21 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
-from .api import NewWorldClient
+from .api import ClubPlus, NewWorldClient
 from .const import (
+    CONF_CLUB,
     CONF_COOKIE,
+    CONF_DEVICE,
+    CONF_EMAIL,
     CONF_LIST_URL,
     CONF_ORDER_URL,
+    CONF_PASSWORD,
     CONF_TOKEN_URL,
+    DEFAULT_CLUB_API,
+    DEFAULT_CLUB_KEY_URL,
     DEFAULT_LIST_URL,
     DEFAULT_ORDER_URL,
+    DEFAULT_SSO_URL,
     DEFAULT_TOKEN_URL,
     DOMAIN,
     SERVICE_GET_ORDERS,
@@ -85,19 +92,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: NewWorldConfigEntry) -> 
     session = async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar())
     data = entry.data
 
-    def make(cookie: str) -> NewWorldClient:
+    def make(cookie: str, club: dict | None) -> NewWorldClient:
+        login = None
+        if data.get(CONF_EMAIL):
+            # Signs in again by itself when New World ends the session. "careful": with nobody watching,
+            # the password is never sent twice in a short while, whatever goes wrong.
+            login = ClubPlus(
+                session,
+                data[CONF_EMAIL],
+                data.get(CONF_PASSWORD, ""),
+                data.get(CONF_DEVICE, ""),
+                club,
+                DEFAULT_CLUB_KEY_URL,
+                DEFAULT_CLUB_API,
+                careful=True,
+            )
         return NewWorldClient(
             session,
             cookie,
             data.get(CONF_LIST_URL) or DEFAULT_LIST_URL,
             data.get(CONF_ORDER_URL) or DEFAULT_ORDER_URL,
             data.get(CONF_TOKEN_URL) or DEFAULT_TOKEN_URL,
+            login=login,
+            sso_url=DEFAULT_SSO_URL,
         )
 
-    coordinator = NewWorldCoordinator(hass, entry, make(data[CONF_COOKIE]))
-    refreshed = await coordinator.async_load()
-    if refreshed:
-        coordinator.client = make(refreshed)
+    coordinator = NewWorldCoordinator(hass, entry, make(data.get(CONF_COOKIE) or "", data.get(CONF_CLUB)))
+    kept = await coordinator.async_load()
+    if kept:
+        coordinator.client = make(*kept)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_reload))

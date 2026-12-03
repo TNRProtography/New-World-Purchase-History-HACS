@@ -3,7 +3,38 @@
     "step": {
       "user": {
         "title": "New World shopping",
-        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them. You don't need to choose a store: every shop made with your Club+ card is found, wherever it was.\n\n**To get the sign-in line** (on a computer, in Chrome or Edge):\n\n1. Go to newworld.co.nz and sign in.\n2. Press **F12**, then click the **Network** tab.\n3. In the **Filter** box type `get-current-user`, then press **F5**.\n4. Click the `get-current-user` line, then the **Headers** tab.\n5. Scroll down to **Request Headers** and find **Cookie**.\n6. Right-click its value, choose **Copy value**, and paste it into the sign-in box below.\n\nShortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that instead. Only the sign-in line is taken from it.\n\n{detail}",
+        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them. You don't need to choose a store: every shop made with your Club+ card is found, wherever it was.\n\nHow should Home Assistant sign in?",
+        "menu_options": {
+          "password": "With my Club+ email and password (recommended)",
+          "cookie": "With a sign-in line copied from my browser"
+        }
+      },
+      "password": {
+        "title": "Sign in with Club+",
+        "description": "Use the email and password you use at newworld.co.nz. Home Assistant signs in the way the website does, and signs in again by itself whenever New World ends the session.\n\nIf Club+ asks for a verification code, the next screen will ask you for it.\n\n{detail}",
+        "data": {
+          "name": "Whose account this is",
+          "since": "Only get shops since",
+          "email": "Club+ email address",
+          "password": "Club+ password"
+        },
+        "data_description": {
+          "name": "A name to tell the accounts apart, such as Dean or Nicole.",
+          "since": "Shops before this date are ignored. Pick an earlier date to bring in recent shops, or leave it on today to start from now.",
+          "email": "The one you type on the New World login page.",
+          "password": "Kept in Home Assistant and sent only to Club+, the login New World uses."
+        }
+      },
+      "code": {
+        "title": "Enter the code from Club+",
+        "description": "Club+ has sent you a verification code to confirm it's you. Type it here.\n\n{detail}",
+        "data": {
+          "code": "Verification code"
+        }
+      },
+      "cookie": {
+        "title": "Sign in with a line from your browser",
+        "description": "Use this only if signing in with your email and password doesn't work. New World ends this kind of sign-in after a while, and then you have to fetch a new line.\n\n**To get the sign-in line** (on a computer, in Chrome or Edge):\n\n1. Open a **private (Incognito or InPrivate) window**, go to newworld.co.nz and sign in there.\n2. Press **F12**, then click the **Network** tab.\n3. In the **Filter** box type `get-current-user`, then press **F5**.\n4. Click the `get-current-user` line, then the **Headers** tab.\n5. Scroll down to **Request Headers** and find **Cookie**.\n6. Right-click its value, choose **Copy value**, and paste it into the sign-in box below.\n7. Once Home Assistant has accepted it, close the private window **without pressing Log out**. Logging out cancels the sign-in Home Assistant was just given, and sharing one sign-in with a browser you keep using may make New World cancel it.\n\nShortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that instead. Only the sign-in line is taken from it.\n\n{detail}",
         "data": {
           "name": "Whose account this is",
           "since": "Only get shops since",
@@ -23,7 +54,27 @@
       },
       "reauth_confirm": {
         "title": "Sign in again",
-        "description": "New World no longer accepts the saved sign-in for {name}, so a fresh one is needed.\n\n**To get the sign-in line** (on a computer, in Chrome or Edge):\n\n1. Go to newworld.co.nz and sign in.\n2. Press **F12**, then click the **Network** tab.\n3. In the **Filter** box type `get-current-user`, then press **F5**.\n4. Click the `get-current-user` line, then the **Headers** tab.\n5. Scroll down to **Request Headers** and find **Cookie**.\n6. Right-click its value, choose **Copy value**, and paste it into the sign-in box below.\n\nShortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that instead. Only the sign-in line is taken from it.\n\n{detail}",
+        "description": "Home Assistant needs a new sign-in for {name}. Your shops so far are kept either way.\n\n{detail}\n\nHow should Home Assistant sign in?",
+        "menu_options": {
+          "reauth_password": "With my Club+ email and password (recommended)",
+          "reauth_cookie": "With a sign-in line copied from my browser"
+        }
+      },
+      "reauth_password": {
+        "title": "Sign in with Club+",
+        "description": "Type the Club+ email and password for {name}, the ones used at newworld.co.nz. Home Assistant will then sign in again by itself whenever New World ends the session.\n\nIf Club+ asks for a verification code, the next screen will ask you for it.\n\n{detail}",
+        "data": {
+          "email": "Club+ email address",
+          "password": "Club+ password"
+        },
+        "data_description": {
+          "email": "The one you type on the New World login page.",
+          "password": "Kept in Home Assistant and sent only to Club+, the login New World uses."
+        }
+      },
+      "reauth_cookie": {
+        "title": "Sign in with a line from your browser",
+        "description": "**To get the sign-in line** for {name} (on a computer, in Chrome or Edge):\n\n1. Open a **private (Incognito or InPrivate) window**, go to newworld.co.nz and sign in there.\n2. Press **F12**, then click the **Network** tab.\n3. In the **Filter** box type `get-current-user`, then press **F5**.\n4. Click the `get-current-user` line, then the **Headers** tab.\n5. Scroll down to **Request Headers** and find **Cookie**.\n6. Right-click its value, choose **Copy value**, and paste it into the sign-in box below.\n7. Once Home Assistant has accepted it, close the private window **without pressing Log out**. Logging out cancels the sign-in Home Assistant was just given, and sharing one sign-in with a browser you keep using may make New World cancel it.\n\nShortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that instead. Only the sign-in line is taken from it.\n\n{detail}",
         "data": {
           "cookie": "Sign-in line from your browser"
         },
@@ -33,13 +84,17 @@
       }
     },
     "error": {
+      "wrong_password": "Club+ says the email or password is wrong. Check them and try again.",
+      "wrong_code": "Club+ didn't accept that code. Check it and try again.",
+      "sign_in_failed": "The sign-in didn't work. The reason is shown above.",
       "invalid_auth": "New World didn't accept that sign-in. Copy a fresh one while you are signed in. The reason is shown above.",
       "cannot_connect": "That didn't work. The reason is shown above.",
       "bad_address": "One of the addresses doesn't look right. The reason is shown above."
     },
     "abort": {
       "already_configured": "That New World account has already been added.",
-      "reauth_successful": "Signed in again."
+      "reauth_successful": "Signed in again.",
+      "wrong_account": "That is a different New World account from the one this was set up for. Add it as a new account instead."
     }
   },
   "options": {
