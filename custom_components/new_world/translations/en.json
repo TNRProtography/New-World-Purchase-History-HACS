@@ -1,0 +1,87 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "New World shopping",
+        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them.\n\nThe things to paste come from your browser while you are signed in at newworld.co.nz. The README lists the clicks.\n\n{detail}",
+        "data": {
+          "name": "Whose account this is",
+          "since": "Only get shops since",
+          "cookie": "Sign-in line from your browser",
+          "list_url": "Address of the request that lists your orders",
+          "order_url": "Address of the request for one order",
+          "token_url": "Address that hands out the key"
+        },
+        "data_description": {
+          "name": "A name to tell the accounts apart, such as Dean or Nicole.",
+          "since": "Shops before this date are ignored. Choose today to start from now on.",
+          "cookie": "The value of the “cookie” line under Request Headers. It is kept in Home Assistant and sent only to New World.",
+          "list_url": "On your orders page: right-click the request, Copy, Copy URL.",
+          "order_url": "On one order's page: right-click the request that starts “instore?orderId=”, Copy, Copy URL.",
+          "token_url": "Leave this as it is unless told otherwise."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "New World no longer accepts the saved sign-in for {name}. Sign in at newworld.co.nz in your browser and paste a fresh sign-in line.\n\n{detail}",
+        "data": {
+          "cookie": "Sign-in line from your browser"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "New World didn't accept that sign-in. Copy a fresh one while signed in. The reason is shown above.",
+      "cannot_connect": "That didn't work. The reason is shown above.",
+      "bad_address": "One of the addresses doesn't look right. The reason is shown above."
+    },
+    "abort": {
+      "already_configured": "That New World account has already been added.",
+      "reauth_successful": "Signed in again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "New World shopping",
+        "data": {
+          "since": "Only get shops since",
+          "hours": "Check every (hours)"
+        },
+        "data_description": {
+          "since": "Moving this earlier brings in older shops at the next check.",
+          "hours": "Between 1 and 24."
+        }
+      }
+    }
+  },
+  "services": {
+    "get_orders": {
+      "name": "Get shops",
+      "description": "Returns the shops that have been kept, newest first, with their items.",
+      "fields": {
+        "account": {
+          "name": "Account",
+          "description": "Only this person's shops. Leave empty for everyone."
+        },
+        "since": {
+          "name": "Since",
+          "description": "Only shops from this date and time on."
+        },
+        "limit": {
+          "name": "How many",
+          "description": "The most shops to return."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Check for new shops now",
+      "description": "Checks New World straight away instead of waiting for the next scheduled check.",
+      "fields": {
+        "account": {
+          "name": "Account",
+          "description": "Only this person. Leave empty for everyone."
+        }
+      }
+    }
+  }
+}

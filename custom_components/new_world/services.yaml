@@ -1,0 +1,22 @@
+get_orders:
+  fields:
+    account:
+      example: "Dean"
+      selector:
+        text:
+    since:
+      selector:
+        datetime:
+    limit:
+      default: 20
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+refresh:
+  fields:
+    account:
+      example: "Dean"
+      selector:
+        text:
