@@ -201,12 +201,19 @@ def parse_order(detail: dict, listed: dict | None = None) -> dict:
     return {**base, "items": items, "item_count": len(items), "has_items": isinstance(products, list)}
 
 
-def _jwt_expiry(token: str) -> float | None:
+def _jwt_claims(token: str) -> dict:
     try:
         body = token.split(".")[1]
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        return float(data["exp"])
-    except (IndexError, KeyError, ValueError, TypeError):
+        return data if isinstance(data, dict) else {}
+    except (IndexError, ValueError, TypeError):
+        return {}
+
+
+def _jwt_expiry(token: str) -> float | None:
+    try:
+        return float(_jwt_claims(token)["exp"])
+    except (KeyError, ValueError, TypeError):
         return None
 
 
@@ -239,6 +246,10 @@ class NewWorldClient:
         self._encode_slash = "%2F" in order_url.upper()
         self._token_url = (token_url or DEFAULT_TOKEN_URL).strip()
         self._site = URL(self._token_url).origin()
+        # the website's own cookies also go to its sister hosts (api-prod.newworld.co.nz), as a browser sends them
+        self._family = (self._site.host or "").removeprefix("www.")
+        self._replaced: set[str] = set()   # names of cookies New World has swapped since setup (never their values)
+        self._last_refusal = ""
         self._token: str | None = None
         self._token_exp = 0.0
         self._token_methods = ["POST", "GET"]  # the site answers POST; GET is kept in case that changes
@@ -251,6 +262,21 @@ class NewWorldClient:
     def _same_site(self, url: URL) -> bool:
         return url.origin() == self._site
 
+    def _takes_cookies(self, url: URL) -> bool:
+        host = url.host or ""
+        return self._same_site(url) or host == self._family or host.endswith("." + self._family)
+
+    def _why(self) -> str:
+        """Facts about the last refusal that are safe to show and help work out the cause. No values of keys or cookies."""
+        claims = sorted(_jwt_claims(self._token or ""))
+        parts = [
+            f"New World said “{self._last_refusal}”" if self._last_refusal else "",
+            f"the key has these fields: {', '.join(claims)}" if claims else "no key was in hand",
+            f"{len(self._cookies)} cookies were sent",
+            f"New World swapped these cookies along the way: {', '.join(sorted(self._replaced))}" if self._replaced else "New World swapped no cookies",
+        ]
+        return "; ".join(x for x in parts if x)
+
     async def _get(self, url: str, bearer: bool, method: str = "GET") -> tuple[int, str]:
         u = URL(url, encoded=True)
         headers = {
@@ -259,9 +285,9 @@ class NewWorldClient:
             "Accept-Language": "en-NZ,en;q=0.9",
             "Referer": f"{self._site}/shop/my-account/myorders",
         }
-        if self._same_site(u):
+        if self._takes_cookies(u):
             headers["Cookie"] = cookie_line(self._cookies)
-        else:
+        if not self._same_site(u):
             headers["Origin"] = str(self._site)
         if bearer:
             headers["Authorization"] = f"Bearer {await self._bearer()}"
@@ -269,8 +295,10 @@ class NewWorldClient:
             async with self._session.request(
                 method, u, headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)
             ) as resp:
-                if self._same_site(u):
+                if self._takes_cookies(u):
                     for name, morsel in resp.cookies.items():
+                        if self._cookies.get(name) != morsel.value:
+                            self._replaced.add(name)
                         if morsel.value:
                             self._cookies[name] = morsel.value
                         else:
@@ -315,6 +343,7 @@ class NewWorldClient:
             status, text = await self._get(url, bearer=use_key)
             _check_blocked(status, text, what)
             if status in (401, 403):
+                self._last_refusal = " ".join(text.split())[:120]
                 continue
             if status >= 300:
                 raise NewWorldError(f"{what}: New World answered {status}")
@@ -322,7 +351,7 @@ class NewWorldClient:
                 return json.loads(text)
             except ValueError as err:
                 raise NewWorldError(f"{what}: the answer wasn't data (it began “{text.strip()[:30]}”)") from err
-        raise NewWorldAuthError(f"{what}: New World refused the sign-in ({status})")
+        raise NewWorldAuthError(f"{what}: New World refused the sign-in ({status}). {self._why()}")
 
     async def async_list_orders(
         self, strict: bool = False, since: datetime | None = None, known: set[str] | None = None

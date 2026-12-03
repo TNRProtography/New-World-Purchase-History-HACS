@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.1.1, experimental.** Tested inside Home Assistant against a pretend New World that copies the real addresses and answers seen in a signed-in browser. A full sign-in and fetch against the real site has not been confirmed yet.
+**Status: version 0.1.2, experimental.** Tested inside Home Assistant against a pretend New World that copies the real addresses and answers seen in a signed-in browser. A full sign-in and fetch against the real site has not been confirmed yet.
 
 ## What you get
 
