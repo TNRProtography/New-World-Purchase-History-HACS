@@ -20,9 +20,11 @@ CONF_COOKIE = "cookie"
 CONF_LIST_URL = "list_url"
 CONF_ORDER_URL = "order_url"
 CONF_TOKEN_URL = "token_url"
-CONF_HOURS = "hours"
+CONF_HOURS = "hours"        # the old setting, still read if it's the only one saved
+CONF_MINUTES = "minutes"
 
-DEFAULT_HOURS = 3
+DEFAULT_MINUTES = 15
+MIN_MINUTES = 15
 MAX_NEW_PER_REFRESH = 8      # be gentle: at most this many shops are fetched in one go
 MAX_STORED = 200             # shops kept per account
 GIVE_UP_AFTER = 3            # tries at a shop's items before keeping just its summary

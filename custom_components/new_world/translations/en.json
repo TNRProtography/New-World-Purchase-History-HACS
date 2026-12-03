@@ -48,11 +48,11 @@
         "title": "New World shopping",
         "data": {
           "since": "Only get shops since",
-          "hours": "Check every (hours)"
+          "minutes": "Check every (minutes)"
         },
         "data_description": {
           "since": "Moving this earlier brings in older shops at the next check.",
-          "hours": "Between 1 and 24."
+          "minutes": "Between 15 minutes and a day. A shop usually shows up within one check of leaving the store."
         }
       }
     }

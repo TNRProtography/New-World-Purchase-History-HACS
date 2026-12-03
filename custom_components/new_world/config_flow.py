@@ -14,15 +14,16 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.util import dt as dt_util
 
 from .api import NewWorldAuthError, NewWorldClient, NewWorldError, cookie_line, parse_cookie
+from .coordinator import check_minutes
 from .const import (
     CONF_COOKIE,
-    CONF_HOURS,
+    CONF_MINUTES,
     CONF_LIST_URL,
     CONF_NAME,
     CONF_ORDER_URL,
     CONF_SINCE,
     CONF_TOKEN_URL,
-    DEFAULT_HOURS,
+    MIN_MINUTES,
     DEFAULT_LIST_URL,
     DEFAULT_ORDER_URL,
     DEFAULT_TOKEN_URL,
@@ -127,8 +128,8 @@ class NewWorldOptionsFlow(OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_SINCE, default=since): selector.DateSelector(),
-                    vol.Required(CONF_HOURS, default=entry.options.get(CONF_HOURS, DEFAULT_HOURS)): selector.NumberSelector(
-                        selector.NumberSelectorConfig(min=1, max=24, step=1, mode=selector.NumberSelectorMode.BOX)
+                    vol.Required(CONF_MINUTES, default=check_minutes(entry)): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=MIN_MINUTES, max=1440, step=5, mode=selector.NumberSelectorMode.BOX)
                     ),
                 }
             ),

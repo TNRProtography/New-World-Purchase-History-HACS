@@ -18,13 +18,15 @@ from .api import NewWorldAuthError, NewWorldClient, NewWorldError
 from .const import (
     CONF_COOKIE,
     CONF_HOURS,
+    CONF_MINUTES,
     CONF_SINCE,
-    DEFAULT_HOURS,
+    DEFAULT_MINUTES,
     DOMAIN,
     EVENT_ORDER,
     GIVE_UP_AFTER,
     MAX_NEW_PER_REFRESH,
     MAX_STORED,
+    MIN_MINUTES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,6 +35,16 @@ _LOGGER = logging.getLogger(__name__)
 def _when(order: dict) -> datetime | None:
     t = dt_util.parse_datetime(order.get("time") or "")
     return dt_util.as_utc(t) if t else None
+
+
+def check_minutes(entry: ConfigEntry) -> int:
+    """How often to look for new shops."""
+    o = entry.options
+    minutes = o[CONF_MINUTES] if CONF_MINUTES in o else o[CONF_HOURS] * 60 if CONF_HOURS in o else DEFAULT_MINUTES
+    try:
+        return max(MIN_MINUTES, int(minutes))
+    except (TypeError, ValueError):
+        return DEFAULT_MINUTES
 
 
 def public(order: dict) -> dict:
@@ -51,7 +63,7 @@ class NewWorldCoordinator(DataUpdateCoordinator[list[dict]]):
             _LOGGER,
             config_entry=entry,
             name=f"{DOMAIN} {entry.title}",
-            update_interval=timedelta(hours=entry.options.get(CONF_HOURS, DEFAULT_HOURS)),
+            update_interval=timedelta(minutes=check_minutes(entry)),
         )
         self.client = client
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")

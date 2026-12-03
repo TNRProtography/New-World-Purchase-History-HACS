@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.1.2, experimental.** Tested inside Home Assistant against a pretend New World that copies the real addresses and answers seen in a signed-in browser. A full sign-in and fetch against the real site has not been confirmed yet.
+**Status: version 0.1.3, experimental.** It has signed in to the real site and fetched in-store shops with their items and pictures. How long a sign-in lasts before New World asks for a new one is not known yet.
 
 ## What you get
 
@@ -20,7 +20,7 @@ Each item keeps: name, brand, quantity, unit (each or kg), price, category and a
 
 Not kept, because New World's data doesn't include it: the cashier.
 
-Unconfirmed: the picture address is built from the product number using a pattern that hasn't been checked on a live page. Online orders are listed with their date, store and total, but their items are not fetched yet.
+Not done yet: online orders are listed with their date, store and total, but their items are not fetched.
 
 ### When a new shop appears
 
@@ -83,7 +83,7 @@ To add another person, sign in as them in the browser and add the integration ag
 
 ## Changing things later
 
-**Settings, Devices and services, New World, Configure** lets you change the start date and how often it checks (every 3 hours unless changed). Moving the date earlier brings in older shops at the next check.
+**Settings, Devices and services, New World, Configure** lets you change the start date and how often it checks (every 15 minutes unless changed). Moving the date earlier brings in older shops at the next check.
 
 If New World stops accepting the saved sign-in, Home Assistant shows "Sign in again" and asks for a fresh sign-in line.
 
