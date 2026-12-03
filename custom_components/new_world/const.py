@@ -2,13 +2,13 @@
 
 DOMAIN = "new_world"
 
-# Where things live on New World's side. The first two were confirmed from public sources and
-# from a real browser session; the order addresses are not known yet, so the setup form asks for
-# them. Once they are known, put them here and the form stops asking.
+# Where things live on New World's side, read from a real signed-in browser session (December 2026).
 SITE = "https://www.newworld.co.nz"
+API = "https://api-prod.newworld.co.nz"
 DEFAULT_TOKEN_URL = SITE + "/api/user/get-current-user"
-DEFAULT_LIST_URL = ""
-DEFAULT_ORDER_URL = ""
+DEFAULT_LIST_URL = API + "/v1/edge/order/paged?page=1&source=ALL&size=20"
+DEFAULT_ORDER_URL = API + "/v1/edge/order/instore?orderId={order_id}"
+MAX_PAGES = 5                # how far back through the list one check will go
 
 # Product pictures. Built from the number at the front of productId ("5046503-EA-000" -> 5046503).
 # This pattern is from memory of the site and has not been checked against a live page.

@@ -7,13 +7,14 @@ import base64
 import json
 import re
 import time
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
 import aiohttp
 from yarl import URL
 
-from .const import DEFAULT_TOKEN_URL, IMAGE_URL, USER_AGENT
+from .const import DEFAULT_TOKEN_URL, IMAGE_URL, MAX_PAGES, USER_AGENT
 
 TIME_KEYS = ("orderTimestamp", "orderDate", "orderedAt", "timestamp", "createdAt", "date")
 TOKEN_KEYS = ("access_token", "accessToken")
@@ -27,9 +28,26 @@ class NewWorldAuthError(NewWorldError):
     """New World no longer accepts the sign-in."""
 
 
+_CURL_COOKIE = (
+    # what "Copy as cURL" produces, in its bash and Windows forms, with the cookie as -b or as a header
+    re.compile(r"""(?:-b|--cookie)\s+\$?'([^']*)'"""),
+    re.compile(r"""-H\s+\$?'cookie:\s*([^']*)'""", re.I),
+    re.compile(r"""(?:-b|--cookie)\s+\^"(.*?)\^"(?=\s|$)"""),
+    re.compile(r"""-H\s+\^"cookie:\s*(.*?)\^"(?=\s|$)""", re.I),
+    re.compile(r"""(?:-b|--cookie)\s+"((?:[^"\\]|\\.)*)\""""),
+)
+
+
 def parse_cookie(text: str) -> dict[str, str]:
-    """Turn the browser's "a=1; b=2" line into a dict. A leading "cookie:" is fine."""
-    text = re.sub(r"^\s*cookie\s*:\s*", "", text or "", flags=re.I).strip()
+    """Turn what was pasted into cookies. Accepts the cookie value by itself, a "cookie: ..." line,
+    or a whole "Copy as cURL" paste, from which only the cookie is taken."""
+    text = (text or "").strip()
+    for n, pattern in enumerate(_CURL_COOKIE):
+        m = pattern.search(text)
+        if m:
+            text = re.sub(r"\^(.)", r"\1", m.group(1)) if n in (2, 3) else m.group(1)
+            break
+    text = re.sub(r"^\s*cookie\s*:\s*", "", text, flags=re.I).strip()
     out: dict[str, str] = {}
     for part in text.split(";"):
         if "=" in part:
@@ -41,6 +59,25 @@ def parse_cookie(text: str) -> dict[str, str]:
 
 def cookie_line(cookies: dict[str, str]) -> str:
     return "; ".join(f"{k}={v}" for k, v in cookies.items())
+
+
+def _time(order: dict) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(order.get("time") or "")
+    except ValueError:
+        return None
+    return t if t.tzinfo else None
+
+
+def page_url(url: str, page: int) -> str | None:
+    """The same list address for another page, or None if the address has no page number in it."""
+    new, n = re.subn(r"([?&]page=)\d+", rf"\g<1>{page}", url, count=1)
+    return new if n else None
+
+
+def page_size(url: str) -> int:
+    m = re.search(r"[?&]size=(\d+)", url)
+    return int(m.group(1)) if m else 20
 
 
 def order_template(url: str) -> str:
@@ -135,11 +172,14 @@ def parse_item(p: dict) -> dict:
     code = pid.split("-", 1)[0]
     sale = str(p.get("sale_type") or p.get("saleType") or "").upper()
     cats = [c for c in (p.get("categories") or []) if isinstance(c, str)]
+    qty = p.get("quantity")
+    if sale == "WEIGHT" and isinstance(qty, (int, float)) and not isinstance(qty, bool):
+        qty = round(qty / 1000, 3)  # weighed items arrive in grams (1276 is 1.276 kg)
     return {
         "name": p.get("name"),
         "brand": p.get("brand"),
-        "quantity": p.get("quantity"),
-        "unit": {"UNITS": "each", "WEIGHT": "kg", "KG": "kg"}.get(sale, sale.lower() or None),
+        "quantity": qty,
+        "unit": {"UNITS": "each", "WEIGHT": "kg"}.get(sale, sale.lower() or None),
         "sale_type": sale or None,
         "price": _money(p.get("price")),
         "category": cats[0] if cats else None,
@@ -192,6 +232,8 @@ class NewWorldClient:
     ) -> None:
         self._session = session
         self._cookies = parse_cookie(cookie)
+        if not self._cookies:
+            raise NewWorldAuthError("what was pasted has no sign-in line in it")
         self._list_url = list_url.strip()
         self._order_tpl = order_template(order_url)
         self._encode_slash = "%2F" in order_url.upper()
@@ -199,6 +241,7 @@ class NewWorldClient:
         self._site = URL(self._token_url).origin()
         self._token: str | None = None
         self._token_exp = 0.0
+        self._token_methods = ["POST", "GET"]  # the site answers POST; GET is kept in case that changes
 
     @property
     def cookie(self) -> str:
@@ -208,7 +251,7 @@ class NewWorldClient:
     def _same_site(self, url: URL) -> bool:
         return url.origin() == self._site
 
-    async def _get(self, url: str, bearer: bool) -> tuple[int, str]:
+    async def _get(self, url: str, bearer: bool, method: str = "GET") -> tuple[int, str]:
         u = URL(url, encoded=True)
         headers = {
             "User-Agent": USER_AGENT,
@@ -223,8 +266,8 @@ class NewWorldClient:
         if bearer:
             headers["Authorization"] = f"Bearer {await self._bearer()}"
         try:
-            async with self._session.get(
-                u, headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)
+            async with self._session.request(
+                method, u, headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=30)
             ) as resp:
                 if self._same_site(u):
                     for name, morsel in resp.cookies.items():
@@ -239,7 +282,12 @@ class NewWorldClient:
     async def _bearer(self) -> str:
         if self._token and time.time() < self._token_exp - 30:
             return self._token
-        status, text = await self._get(self._token_url, bearer=False)
+        status, text = 0, ""
+        for method in list(self._token_methods):
+            status, text = await self._get(self._token_url, bearer=False, method=method)
+            if status != 405:
+                self._token_methods.sort(key=lambda m: m != method)  # remember which way worked
+                break
         _check_blocked(status, text, "asking for a key")
         if status in (401, 403) or 300 <= status < 400:  # a redirect here means "go and sign in"
             raise NewWorldAuthError(f"New World refused the sign-in when asked for a key ({status})")
@@ -276,12 +324,32 @@ class NewWorldClient:
                 raise NewWorldError(f"{what}: the answer wasn't data (it began “{text.strip()[:30]}”)") from err
         raise NewWorldAuthError(f"{what}: New World refused the sign-in ({status})")
 
-    async def async_list_orders(self, strict: bool = False) -> list[dict]:
-        data = await self._json(self._list_url, "orders list")
-        found = find_orders(data)
-        if strict and not found:
-            raise NewWorldError(f"orders list: no orders found in the answer, which looks like {shape(data)}")
-        return found
+    async def async_list_orders(
+        self, strict: bool = False, since: datetime | None = None, known: set[str] | None = None
+    ) -> list[dict]:
+        """The shops New World lists, newest first. Goes back a page at a time only while there is a reason to:
+        the page was full, held something not seen before, and hasn't yet reached the start date."""
+        found: dict[str, dict] = {}
+        size = page_size(self._list_url)
+        for page in range(1, MAX_PAGES + 1):
+            url = self._list_url if page == 1 else page_url(self._list_url, page)
+            if not url:
+                break
+            data = await self._json(url, "orders list")
+            got = find_orders(data)
+            if strict and page == 1 and not got:
+                raise NewWorldError(f"orders list: no orders found in the answer, which looks like {shape(data)}")
+            fresh = [o for o in got if o["order_id"] not in found]
+            for o in fresh:
+                found[o["order_id"]] = o
+            if since is None or len(got) < size or not fresh:
+                break
+            if known is not None and all(o["order_id"] in known for o in fresh):
+                break
+            times = [t for t in map(_time, got) if t]
+            if times and min(times) < since:
+                break
+        return list(found.values())
 
     async def async_get_order(self, order_id: str, listed: dict | None = None) -> dict:
         value = quote(order_id, safe="" if self._encode_slash else "/")
@@ -291,7 +359,8 @@ class NewWorldClient:
     async def async_test(self) -> dict:
         """Used by the setup form: prove the whole chain works and say what was found."""
         listed = await self.async_list_orders(strict=True)
-        first = await self.async_get_order(listed[0]["order_id"], listed[0])
+        pick = next((o for o in listed if str(o.get("source") or "").upper() == "IN_STORE"), listed[0])
+        first = await self.async_get_order(pick["order_id"], pick)
         if not first["has_items"]:
             raise NewWorldError("one order: the answer had no list of products in it")
         return {"count": len(listed), "customer": customer_number(listed[0]["order_id"]), "sample": first}

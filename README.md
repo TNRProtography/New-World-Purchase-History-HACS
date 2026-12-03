@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.1.0.** Tested inside Home Assistant against a pretend New World built from one real in-store order. It has not yet connected to the real site.
+**Status: version 0.1.1, experimental.** Tested inside Home Assistant against a pretend New World that copies the real addresses and answers seen in a signed-in browser. A full sign-in and fetch against the real site has not been confirmed yet.
 
 ## What you get
 
@@ -16,11 +16,11 @@ For each account:
 | Shops kept | How many shops are stored, plus a short list of the latest 20 and any problem from the last check. |
 | Spent in 30 days | Total of the shops in the last 30 days, in NZD. |
 
-Each item keeps: name, brand, quantity, unit (each or kg), price, category and all categories, barcode, product id and a picture address.
+Each item keeps: name, brand, quantity, unit (each or kg), price, category and all categories, barcode, product id and a picture address. Weighed items arrive from New World in grams and are shown in kilograms.
 
 Not kept, because New World's data doesn't include it: the cashier.
 
-Unconfirmed: the picture address is built from the product number using a pattern that hasn't been checked on a live page, and weighed items have only been seen as "UNITS" so far.
+Unconfirmed: the picture address is built from the product number using a pattern that hasn't been checked on a live page. Online orders are listed with their date, store and total, but their items are not fetched yet.
 
 ### When a new shop appears
 
@@ -62,14 +62,20 @@ The integration's icon shows on Home Assistant 2026.3 or newer. The icon is a pl
 
 ## Set up an account
 
-You need a computer with Chrome or Edge.
+You need a computer with Chrome or Edge. You don't choose a store: every shop made with your Club+ card is found.
 
-1. Sign in at newworld.co.nz and open **My orders**.
-2. Press **F12**, choose the **Network** tab, click **Fetch/XHR**, then reload the page.
-3. **Orders list address.** Find the request whose Preview shows several orders. Right-click it, **Copy**, **Copy URL**.
-4. **One order's address.** Open one order. Find the request that starts `instore?orderId=`. Right-click it, **Copy**, **Copy URL**.
-5. **Sign-in line.** Click the request named `get-current-user`. Under **Headers**, **Request Headers**, find `cookie` and copy its whole value. Treat this like a password: paste it only into Home Assistant.
-6. In Home Assistant go to **Settings, Devices and services, Add integration**, search for **New World**, and fill in the form: a name for the account, the date to start from, and the three things you copied.
+In Home Assistant go to **Settings, Devices and services, Add integration** and search for **New World**. The form asks for three things: a name for the account, the date to start from, and a sign-in line from your browser. The form itself lists these steps for the sign-in line:
+
+1. Go to newworld.co.nz and sign in.
+2. Press **F12**, then click the **Network** tab.
+3. In the **Filter** box type `get-current-user`, then press **F5**.
+4. Click the `get-current-user` line, then the **Headers** tab.
+5. Scroll down to **Request Headers** and find **Cookie**.
+6. Right-click its value, choose **Copy value**, and paste it into the form.
+
+Shortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that. Only the sign-in line is taken from it.
+
+Treat the sign-in line like a password: paste it only into Home Assistant.
 
 The form signs in, lists your shops and opens one before it saves. If something fails it says which step and why, in a line you can pass on.
 

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "New World shopping",
-        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them.\n\nThe things to paste come from your browser while you are signed in at newworld.co.nz. The README lists the clicks.\n\n{detail}",
+        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them. You don't need to choose a store: every shop made with your Club+ card is found, wherever it was.\n\n**To get the sign-in line** (on a computer, in Chrome or Edge):\n\n1. Go to newworld.co.nz and sign in.\n2. Press **F12**, then click the **Network** tab.\n3. In the **Filter** box type `get-current-user`, then press **F5**.\n4. Click the `get-current-user` line, then the **Headers** tab.\n5. Scroll down to **Request Headers** and find **Cookie**.\n6. Right-click its value, choose **Copy value**, and paste it into the sign-in box below.\n\nShortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that instead. Only the sign-in line is taken from it.\n\n{detail}",
         "data": {
           "name": "Whose account this is",
           "since": "Only get shops since",
@@ -14,8 +14,8 @@
         },
         "data_description": {
           "name": "A name to tell the accounts apart, such as Dean or Nicole.",
-          "since": "Shops before this date are ignored. Choose today to start from now on.",
-          "cookie": "The value of the “cookie” line under Request Headers. It is kept in Home Assistant and sent only to New World.",
+          "since": "Shops before this date are ignored. Pick an earlier date to bring in recent shops, or leave it on today to start from now.",
+          "cookie": "Treat it like a password. It is kept in Home Assistant and sent only to New World.",
           "list_url": "On your orders page: right-click the request, Copy, Copy URL.",
           "order_url": "On one order's page: right-click the request that starts “instore?orderId=”, Copy, Copy URL.",
           "token_url": "Leave this as it is unless told otherwise."
@@ -23,14 +23,17 @@
       },
       "reauth_confirm": {
         "title": "Sign in again",
-        "description": "New World no longer accepts the saved sign-in for {name}. Sign in at newworld.co.nz in your browser and paste a fresh sign-in line.\n\n{detail}",
+        "description": "New World no longer accepts the saved sign-in for {name}, so a fresh one is needed.\n\n**To get the sign-in line** (on a computer, in Chrome or Edge):\n\n1. Go to newworld.co.nz and sign in.\n2. Press **F12**, then click the **Network** tab.\n3. In the **Filter** box type `get-current-user`, then press **F5**.\n4. Click the `get-current-user` line, then the **Headers** tab.\n5. Scroll down to **Request Headers** and find **Cookie**.\n6. Right-click its value, choose **Copy value**, and paste it into the sign-in box below.\n\nShortcut for steps 4 to 6: right-click the `get-current-user` line, choose **Copy**, then **Copy as cURL (bash)**, and paste that instead. Only the sign-in line is taken from it.\n\n{detail}",
         "data": {
           "cookie": "Sign-in line from your browser"
+        },
+        "data_description": {
+          "cookie": "Treat it like a password. It is kept in Home Assistant and sent only to New World."
         }
       }
     },
     "error": {
-      "invalid_auth": "New World didn't accept that sign-in. Copy a fresh one while signed in. The reason is shown above.",
+      "invalid_auth": "New World didn't accept that sign-in. Copy a fresh one while you are signed in. The reason is shown above.",
       "cannot_connect": "That didn't work. The reason is shown above.",
       "bad_address": "One of the addresses doesn't look right. The reason is shown above."
     },

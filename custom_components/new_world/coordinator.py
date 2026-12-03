@@ -98,8 +98,8 @@ class NewWorldCoordinator(DataUpdateCoordinator[list[dict]]):
 
     async def _async_update_data(self) -> list[dict]:
         try:
-            listed = await self.client.async_list_orders()
             since = self.since()
+            listed = await self.client.async_list_orders(since=since, known=set(self.orders))
             fresh = [o for o in listed if o["order_id"] not in self.orders and not ((t := _when(o)) and t < since)]
             fresh.sort(key=lambda o: _when(o) or dt_util.utcnow())
             added: list[dict] = []
