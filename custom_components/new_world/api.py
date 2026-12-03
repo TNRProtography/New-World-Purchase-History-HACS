@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import time
@@ -256,7 +257,7 @@ def _check_blocked(status: int, text: str, what: str, who: str = "New World") ->
 
 def _said(data: Any) -> str:
     """The reason a refusal gave, if it gave one: an error code or a short message, never a key."""
-    for key in ("code", "errorCode", "faultstring", "message", "error"):
+    for key in ("code", "errorCode", "faultstring", "statusMessage", "message", "error"):
         v = _find(data, (key,))
         if isinstance(v, str) and v:
             return " ".join(v.split())[:80]
@@ -302,6 +303,10 @@ class ClubPlus:
         self._cookies: dict[str, dict[str, str]] = {}
         self._half: str | None = None                 # set while Club+ is waiting for a code
         self._phv: str | None = None
+
+    @property
+    def device(self) -> str:
+        return self._device
 
     @property
     def tokens(self) -> dict:
@@ -530,6 +535,13 @@ class NewWorldClient:
         if not self._cookies and not login:
             raise NewWorldAuthError("what was pasted has no sign-in line in it")
         self._sso_url = (sso_url or DEFAULT_SSO_URL).strip()
+        # New World's own page sends two "fingerprints" when it signs in: a code that stands for the browser it
+        # is running in, and that browser's name. Home Assistant is not a browser, so it sends a fixed code of its
+        # own, made from the account's device id. New World then sees one and the same device every time.
+        self._prints: dict[str, str] | None = None
+        if login:
+            mark = hashlib.sha256(f"new_world:{login.device}".encode()).hexdigest()[:32]
+            self._prints = {"fingerprintUser": mark, "fingerprintGuest": USER_AGENT}
         self.sign_ins = 0                  # times this has signed itself in since Home Assistant started
         self._list_url = list_url.strip()
         self._order_tpl = order_template(order_url)
@@ -569,14 +581,14 @@ class NewWorldClient:
         self._replaced.clear()
         try:
             # arrive as a visitor first, as a browser has by the time the login page hands back
-            await self._get(self._token_url, bearer=False, method=self._token_methods[0])
+            method = self._token_methods[0]
+            await self._get(self._token_url, bearer=False, method=method, body=self._prints if method == "POST" else None)
         except NewWorldError:
             pass
         what = "finishing the sign-in at New World"
-        url = str(URL(self._sso_url).update_query(code=code))
-        status, text = await self._get(url, bearer=False, method="POST", body={"code": code})
-        if status == 405:
-            status, text = await self._get(url, bearer=False, method="GET")
+        # what New World's own page sends when Club+ hands back: the code (it calls it "key"), and the fingerprints
+        body = {"key": code, "forceNewSession": False, **(self._prints or {})}
+        status, text = await self._get(self._sso_url, bearer=False, method="POST", body=body)
         _check_blocked(status, text, what)
         try:
             said = json.loads(text)
@@ -646,7 +658,9 @@ class NewWorldClient:
             return self._token
         status, text = 0, ""
         for method in list(self._token_methods):
-            status, text = await self._get(self._token_url, bearer=False, method=method)
+            # a person signed in through Club+ sends the same fingerprints here as when signing in, as the page does
+            body = self._prints if method == "POST" else None
+            status, text = await self._get(self._token_url, bearer=False, method=method, body=body)
             if status != 405:
                 self._token_methods.sort(key=lambda m: m != method)  # remember which way worked
                 break
