@@ -19,6 +19,7 @@ from .const import (
     CONF_COOKIE,
     CONF_DEVICE,
     CONF_EMAIL,
+    CONF_KIND,
     CONF_LIST_URL,
     CONF_ORDER_URL,
     CONF_PASSWORD,
@@ -30,6 +31,8 @@ from .const import (
     DEFAULT_SSO_URL,
     DEFAULT_TOKEN_URL,
     DOMAIN,
+    KIND_PRICES,
+    SERVICE_CHECK_PRICES,
     SERVICE_GET_ORDERS,
     SERVICE_REFRESH,
 )
@@ -84,10 +87,35 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(
         DOMAIN, SERVICE_REFRESH, refresh, schema=vol.Schema({vol.Optional("account"): cv.string})
     )
+
+    async def check_prices(call: ServiceCall) -> None:
+        from .prices import PriceCoordinator
+
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            coord = getattr(entry, "runtime_data", None)
+            if isinstance(coord, PriceCoordinator):
+                await coord.async_check_now()
+
+    hass.services.async_register(DOMAIN, SERVICE_CHECK_PRICES, check_prices, schema=vol.Schema({}))
+    return True
+
+
+async def _async_setup_prices(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """The price tracker: a separate entry that needs no sign-in."""
+    from .prices import PriceCoordinator, make_client
+
+    coordinator = PriceCoordinator(hass, entry, make_client(hass))
+    await coordinator.async_load()
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NewWorldConfigEntry) -> bool:
+    if entry.data.get(CONF_KIND) == KIND_PRICES:
+        return await _async_setup_prices(hass, entry)
     # Its own connection with no shared cookie jar: each person's sign-in is kept apart from everyone else's.
     session = async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar())
     data = entry.data
@@ -134,3 +162,16 @@ async def _async_reload(hass: HomeAssistant, entry: NewWorldConfigEntry) -> None
 
 async def async_unload_entry(hass: HomeAssistant, entry: NewWorldConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """When the price tracker is deleted, so is its kept price history and its Repairs notices."""
+    if entry.data.get(CONF_KIND) != KIND_PRICES:
+        return
+    from homeassistant.helpers import issue_registry as ir
+    from homeassistant.helpers.storage import Store
+
+    await Store(hass, 1, f"{DOMAIN}.prices.{entry.entry_id}").async_remove()
+    for domain, issue in list(ir.async_get(hass).issues):
+        if domain == DOMAIN and issue.startswith("not_sold_"):
+            ir.async_delete_issue(hass, DOMAIN, issue)

@@ -20,3 +20,4 @@ refresh:
       example: "Dean"
       selector:
         text:
+check_prices:

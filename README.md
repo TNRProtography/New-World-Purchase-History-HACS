@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.2.1, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
+**Status: version 0.3.0, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
 
 ## What you get
 
@@ -51,6 +51,59 @@ data:
 
 - `new_world.get_orders` returns the stored shops, newest first. Optional: `account`, `since`, `limit`.
 - `new_world.refresh` checks straight away. Optional: `account`.
+
+## Price tracker (new in 0.3.0, not yet tried against the real site)
+
+Follow the price of products you choose at the New World stores you choose, once a day. It needs no sign-in.
+
+**Add it:** in Home Assistant go to **Settings, Devices and services, New World, Add service** and choose **Track product prices**. Name your first watch list, pick its store and choose whether to also track the Club+ price there.
+
+**Change it:** open the **Price tracker** entry and press **Configure**. There you can:
+
+- make more watch lists, rename or delete them
+- add products by searching (with pictures, size and today's price) or by pasting a product page's address
+- add more stores to a list. A list is linked: every product on it is followed at every one of its stores
+- turn the Club+ price on or off for each store on each list, or remove stores
+- check prices now
+
+Changes are kept when you choose **Save and close**. When you remove products, stores or a list, you're asked whether to keep or delete their price history.
+
+**What you get, for each product at each store on a list:**
+
+| Entity | What it shows |
+| --- | --- |
+| *Product* *Store* | The price of one, without Club+, in NZD. A deal such as "2 for $8" counts as $4.00 each. For things sold by weight it is per kg. |
+| *Product* *Store* Club+ | The same for a Club+ member, if that's turned on for the store. |
+| *Product* cheapest | On lists with more than one store: the lowest price of the list's stores, and which store has it. |
+
+Attributes include the shelf price, the deal spelled out ("2 for $8.00: you pay $8.00 for 2, $4.00 each") and what you pay to get it, the unit price, the lowest, highest and average price over the last 31 days, the day of the lowest, `lowest_in_31_days` (true when today's price is the lowest of the last 31 days), and the product's picture. Prices are kept as long-term statistics, so Home Assistant's history graphs show them over months.
+
+If you've also added an account, the latest time anyone bought the product is shown too: when, where, by whom, what was paid each, and how that compares with that store's lowest and average price in the 31 days before. Only purchases made after tracking started can be compared.
+
+If a store stops listing a product, Home Assistant shows it in **Settings, Repairs**. There you choose to stop following it at that store (it stays at the list's other stores) or to keep checking every day in case it comes back. Its last known price stays on show.
+
+Action: `new_world.check_prices` looks up every list's prices straight away.
+
+Automation example:
+
+```yaml
+triggers:
+  - trigger: template
+    value_template: "{{ state_attr('sensor.watch_list_weekly_basics_blue_milk_2l_greymouth', 'lowest_in_31_days') }}"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      message: "Milk is at its lowest price in a month at Greymouth"
+```
+
+How it works, and what isn't checked yet:
+
+- It asks New World's website for prices the way the site does for a visitor who isn't signed in. These requests were taken from open-source tools that read New World's prices. **They have not yet been tried from Home Assistant against the real site.** If New World won't let a visitor in, the tracker borrows the sign-in of an account added here.
+- Prices are per store. New World has no island-wide price, so compare stores by adding them to a list.
+- How specials arrive was also taken from those tools. If a deal shows wrongly, the "Download diagnostics" file and the sensor's attributes help work out why.
+- The price on a shop's line is taken to be for the whole line (for example 2 milk), so "paid each" is that divided by the quantity. This hasn't been checked against a real receipt yet.
+- Product pictures in the search results depend on Home Assistant showing pictures in a form's text. If they don't show, the name, size and price still do.
+- It checks once a day, one request per store for up to 40 products, a couple of seconds apart. Restarting Home Assistant doesn't trigger an extra check.
 
 ## Install
 

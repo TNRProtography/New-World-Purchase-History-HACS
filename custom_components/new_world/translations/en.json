@@ -3,10 +3,11 @@
     "step": {
       "user": {
         "title": "New World shopping",
-        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them. You don't need to choose a store: every shop made with your Club+ card is found, wherever it was.\n\nHow should Home Assistant sign in?",
+        "description": "Add one person's New World account. To see another person's shops as well, add the integration again for them. You don't need to choose a store: every shop made with your Club+ card is found, wherever it was.\n\nHow should Home Assistant sign in? Or choose the last option to follow product prices instead, which needs no sign-in.",
         "menu_options": {
           "password": "With my Club+ email and password (recommended)",
-          "cookie": "With a sign-in line copied from my browser"
+          "cookie": "With a sign-in line copied from my browser",
+          "prices": "Track product prices (no sign-in needed)"
         }
       },
       "password": {
@@ -81,6 +82,23 @@
         "data_description": {
           "cookie": "Treat it like a password. It is kept in Home Assistant and sent only to New World."
         }
+      },
+      "prices": {
+        "title": "Price tracker",
+        "description": "Follow the prices of products you choose, at the New World stores you choose, once a day. Each product gets a price sensor for each store, with its lowest, highest and average price over the last 31 days. If you also have an account added here, the latest time you bought it is compared with those prices.\n\nThe tracker uses New World's website as a visitor does, so it needs no sign-in. If New World won't let a visitor in, it borrows the sign-in of an account added here.\n\nPress Submit to fetch the list of stores.\n\n{detail}",
+        "data": {}
+      },
+      "prices_list": {
+        "title": "Your first watch list",
+        "description": "A watch list is a set of products followed at one or more stores. Add products to it afterwards under Configure. You can add more stores and more lists there too.",
+        "data": {
+          "name": "Name of the list",
+          "store": "Store",
+          "club": "Also track the Club+ price at this store"
+        },
+        "data_description": {
+          "club": "Adds a second sensor for each product with the price a Club+ member pays."
+        }
       }
     },
     "error": {
@@ -89,12 +107,14 @@
       "sign_in_failed": "The sign-in didn't work. The reason is shown above.",
       "invalid_auth": "New World didn't accept that sign-in. Copy a fresh one while you are signed in. The reason is shown above.",
       "cannot_connect": "That didn't work. The reason is shown above.",
-      "bad_address": "One of the addresses doesn't look right. The reason is shown above."
+      "bad_address": "One of the addresses doesn't look right. The reason is shown above.",
+      "nothing_found": "Nothing at that store matched. Try other words."
     },
     "abort": {
       "already_configured": "That New World account has already been added.",
       "reauth_successful": "Signed in again.",
-      "wrong_account": "That is a different New World account from the one this was set up for. Add it as a new account instead."
+      "wrong_account": "That is a different New World account from the one this was set up for. Add it as a new account instead.",
+      "tracker_exists": "The price tracker is already added. Open it and press Configure to change your watch lists."
     }
   },
   "options": {
@@ -109,7 +129,116 @@
           "since": "Moving this earlier brings in older shops at the next check.",
           "minutes": "Between 15 minutes and a day. A shop usually shows up within one check of leaving the store."
         }
+      },
+      "top": {
+        "title": "Price tracker",
+        "description": "Watch lists: {lists}\n\nChanges are only kept once you choose **Save and close**.",
+        "menu_options": {
+          "new_list": "Make a new watch list",
+          "pick_list": "Change a watch list",
+          "check_now": "Check prices now",
+          "save": "Save and close"
+        }
+      },
+      "new_list": {
+        "title": "New watch list",
+        "description": "{detail}",
+        "data": {
+          "name": "Name of the list",
+          "store": "Store",
+          "club": "Also track the Club+ price at this store"
+        }
+      },
+      "pick_list": {
+        "title": "Change a watch list",
+        "data": {
+          "list": "Watch list"
+        }
+      },
+      "list": {
+        "title": "{name}",
+        "description": "**Stores:** {stores}\n\n**Products:**\n{products}",
+        "menu_options": {
+          "search": "Add products by searching",
+          "paste": "Add a product from its link",
+          "remove_products": "Remove products",
+          "add_store": "Add stores",
+          "store_settings": "Club+ prices and removing stores",
+          "rename_list": "Rename this list",
+          "delete_list": "Delete this list",
+          "top": "Back"
+        }
+      },
+      "search": {
+        "title": "Search",
+        "description": "Searches what {store} sells. A product added here is followed at every store on the list.\n\n{detail}",
+        "data": {
+          "query": "Search for"
+        }
+      },
+      "results": {
+        "title": "Pick products",
+        "description": "At {store}:\n\n{results}",
+        "data": {
+          "products": "Add these to the list"
+        }
+      },
+      "paste": {
+        "title": "Add from a link",
+        "description": "Paste the address of the product's page on newworld.co.nz (it looks like newworld.co.nz/shop/product/5046503_ea_000nw). Its price is checked at {store} straight away.\n\n{detail}",
+        "data": {
+          "url": "Product page address"
+        }
+      },
+      "remove_products": {
+        "title": "Remove products",
+        "description": "Taken off the list at every store.",
+        "data": {
+          "products": "Remove these",
+          "history": "Their price history"
+        }
+      },
+      "add_store": {
+        "title": "Add stores",
+        "description": "Every product on {name} is followed at the stores you add, too.",
+        "data": {
+          "stores": "Stores",
+          "club": "Also track the Club+ price at these stores"
+        }
+      },
+      "store_settings": {
+        "title": "Stores on {name}",
+        "description": "A list needs at least one store.",
+        "data": {
+          "club": "Track the Club+ price at",
+          "remove": "Remove these stores",
+          "history": "Price history of removed stores"
+        }
+      },
+      "rename_list": {
+        "title": "Rename",
+        "data": {
+          "name": "Name of the list"
+        }
+      },
+      "delete_list": {
+        "title": "Delete {name}",
+        "description": "Its products stop being followed.",
+        "data": {
+          "confirm": "Yes, delete this list",
+          "history": "Its price history"
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "That didn't work. The reason is shown above.",
+      "nothing_found": "Nothing at that store matched. Try other words.",
+      "bad_link": "That doesn't look like a New World product page address.",
+      "last_store": "A list needs at least one store. To stop following it altogether, delete the list."
+    },
+    "abort": {
+      "not_running": "The price tracker isn't running yet. Try again in a minute, or look at its log.",
+      "cannot_connect": "Couldn't fetch New World's stores: {detail}"
     }
   },
   "services": {
@@ -138,6 +267,35 @@
         "account": {
           "name": "Account",
           "description": "Only this person. Leave empty for everyone."
+        }
+      }
+    },
+    "check_prices": {
+      "name": "Check prices now",
+      "description": "Looks up today's prices for every watch list straight away, instead of waiting for the daily check."
+    }
+  },
+  "selector": {
+    "history": {
+      "options": {
+        "keep": "Keep it (it comes back if the product is added again)",
+        "delete": "Delete it"
+      }
+    }
+  },
+  "issues": {
+    "not_sold": {
+      "title": "{product} isn't sold at {store}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "{product} isn't sold at {store}",
+            "description": "New World hasn't listed {product} at {store} since {since}. It is on the watch list {list}. Its last known price is still shown.",
+            "menu_options": {
+              "remove": "Stop following it at this store (it stays at the list's other stores)",
+              "keep": "Keep checking every day, it may come back"
+            }
+          }
         }
       }
     }

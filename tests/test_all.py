@@ -1,0 +1,377 @@
+"""Checks that accounts still work as before, and that the price tracker works against a stand-in New World."""
+
+import json
+import re
+from datetime import timedelta
+
+import pytest
+from homeassistant import config_entries, data_entry_flow
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+
+from custom_components.new_world.const import (
+    DEFAULT_LIST_URL,
+    DOMAIN,
+    GUEST_TOKEN_URL,
+    PRODUCTS_URL,
+    STORES_URL,
+)
+from custom_components.new_world.prices_api import parse_product, product_id_from
+
+MILK = "5000001-EA-000"
+CHOC = "5000002-EA-000"
+MINCE = "5000003-KGM-000"
+
+STORES = {
+    "stores": [
+        {"id": "s-grey", "name": "New World Greymouth", "region": "SI", "physicalAddress": {"cityName": "Greymouth"}},
+        {"id": "s-hok", "name": "New World Hokitika", "region": "SI", "physicalAddress": {"cityName": "Hokitika"}},
+        {"id": "s-alb", "name": "New World Albany", "region": "NI", "physicalAddress": {"cityName": "Auckland"}},
+    ]
+}
+
+
+def product(pid, name, price, size="ea", promos=None, sale="UNITS"):
+    return {
+        "productId": pid,
+        "name": name,
+        "brand": "Brand",
+        "displayName": size,
+        "saleType": sale,
+        "singlePrice": {"price": price, "comparativePrice": {"pricePerUnit": price, "measureDescription": "1L"}},
+        "promotions": promos,
+        "availability": ["IN_STORE", "ONLINE"],
+    }
+
+
+CATALOG = {
+    "s-grey": {
+        MILK: product(MILK, "Blue Milk", 479, "2L"),
+        CHOC: product(CHOC, "Chocolate Block", 549, "250g",
+                      [{"rewardType": "NEW_PRICE", "rewardValue": 399, "threshold": 1, "cardDependencyFlag": True}]),
+        MINCE: product(MINCE, "Beef Mince", 1899, "kg", sale="WEIGHT"),
+    },
+    "s-hok": {
+        MILK: product(MILK, "Blue Milk", 499, "2L",
+                      [{"rewardType": "NEW_PRICE", "rewardValue": 800, "threshold": 2, "cardDependencyFlag": False}]),
+        MINCE: product(MINCE, "Beef Mince", 1799, "kg", sale="WEIGHT"),
+    },
+}
+
+
+def stand_in(aioclient_mock, catalog=CATALOG, calls=None):
+    aioclient_mock.post(GUEST_TOKEN_URL, json={"access_token": "guest.key.x"})
+    aioclient_mock.get(STORES_URL, json=STORES)
+
+    async def products(method, url, data):
+        if calls is not None:
+            calls.append(data)
+        store = data["storeId"]
+        shop = catalog.get(store, {})
+        filters = data["algoliaQuery"]["filters"]
+        query = data["algoliaQuery"]["query"].lower()
+        ids = re.findall(r'productID:"([^"]+)"', filters)
+        if ids:
+            found = [shop[i] for i in ids if i in shop]
+        else:
+            found = [p for p in shop.values() if query and query in p["name"].lower()]
+        return AiohttpClientMockResponse("POST", url, json={"products": found, "totalHits": len(found)})
+
+    aioclient_mock.post(PRODUCTS_URL, side_effect=products)
+
+
+# ---------------------------------------------------------------- pure parsing
+
+
+def test_deals():
+    milk = parse_product(CATALOG["s-hok"][MILK])
+    assert milk["shelf"] == 4.99 and milk["price"] == 4.00 and milk["club_price"] == 4.00
+    assert milk["deal"] == {"quantity": 2, "total": 8.0, "each": 4.0, "club": False, "description": None}
+    choc = parse_product(CATALOG["s-grey"][CHOC])
+    assert choc["price"] == 5.49 and choc["club_price"] == 3.99 and choc["deal"] is None and choc["club_deal"]["club"]
+    mince = parse_product(CATALOG["s-grey"][MINCE])
+    assert mince["per"] == "kg" and mince["price"] == 18.99
+
+
+def test_links():
+    assert product_id_from("https://www.newworld.co.nz/shop/product/5046503_ea_000nw?name=red-capsicum") == "5046503-EA-000"
+    assert product_id_from("5046503-EA-000") == "5046503-EA-000"
+    assert product_id_from("https://www.newworld.co.nz/shop/product/5001234_kgm_000nw") == "5001234-KGM-000"
+    assert product_id_from("hello") is None
+
+
+# ---------------------------------------------------------------- accounts, as before
+
+
+ORDER_ID = "customer/123/orders/11-STORE-NW-1"
+
+
+def account_stand_in(aioclient_mock, paid=9.58, qty=2):
+    aioclient_mock.post(GUEST_TOKEN_URL, json={"access_token": "person.key.x"})
+    aioclient_mock.get(
+        DEFAULT_LIST_URL,
+        json={"orders": [{"orderId": ORDER_ID, "orderDate": (dt_util.now() - timedelta(days=1)).isoformat(),
+                          "source": "IN_STORE", "amount": 958, "store": {"name": "New World Greymouth", "id": "s-grey"}}]},
+    )
+    aioclient_mock.get(
+        re.compile(r"/v1/edge/order/instore\?orderId="),
+        json={"summary": {"orderId": ORDER_ID}, "products": [
+            {"productId": MILK, "name": "Blue Milk", "quantity": qty, "sale_type": "UNITS", "price": int(paid * 100)}
+        ]},
+    )
+
+
+async def test_account_menu_and_cookie_setup(hass, aioclient_mock):
+    account_stand_in(aioclient_mock)
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert r["type"] == data_entry_flow.FlowResultType.MENU
+    assert r["menu_options"] == ["password", "cookie", "prices"]
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "cookie"})
+    assert r["type"] == data_entry_flow.FlowResultType.FORM
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"name": "Dean", "since": "2026-01-01", "cookie": "a=b; c=d"}
+    )
+    assert r["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY, r
+    assert r["title"] == "Dean" and r["result"].unique_id == "123"
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.new_world_dean_shops_kept").state == "1"
+    assert hass.states.get("sensor.new_world_dean_last_shop").attributes["store"] == "New World Greymouth"
+    # the account's own options form is unchanged
+    r = await hass.config_entries.options.async_init(r["result"].entry_id)
+    assert r["step_id"] == "init" and {str(k) for k in r["data_schema"].schema} == {"since", "minutes"}
+    # its actions still work and see only accounts
+    got = await hass.services.async_call(DOMAIN, "get_orders", {}, blocking=True, return_response=True)
+    assert len(got["orders"]) == 1
+
+
+# ---------------------------------------------------------------- the price tracker
+
+
+async def test_tracker_setup_form(hass, aioclient_mock):
+    stand_in(aioclient_mock)
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "prices"})
+    assert r["step_id"] == "prices"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    assert r["step_id"] == "prices_list"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"name": "Basics", "store": "s-grey", "club": True})
+    assert r["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    lists = r["result"].options["lists"]
+    (lst,) = lists.values()
+    assert lst["stores"] == {"s-grey": {"name": "New World Greymouth", "island": "SI", "club": True}}
+    await hass.async_block_till_done()
+    # only one tracker
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "prices"})
+    assert r["type"] == data_entry_flow.FlowResultType.ABORT and r["reason"] == "tracker_exists"
+
+
+def tracker_entry(products=(MILK, CHOC, MINCE), stores=("s-grey", "s-hok")):
+    names = {"s-grey": "New World Greymouth", "s-hok": "New World Hokitika"}
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Price tracker",
+        unique_id="price_tracker",
+        data={"kind": "prices"},
+        options={"lists": {"l1": {
+            "name": "Basics",
+            "stores": {s: {"name": names[s], "island": "SI", "club": s == "s-grey"} for s in stores},
+            "products": {p: {"name": {MILK: "Blue Milk", CHOC: "Chocolate Block", MINCE: "Beef Mince"}[p], "size": None,
+                             "brand": None, "image": None} for p in products},
+            "excluded": {},
+        }}},
+    )
+
+
+async def test_tracker_sensors_and_not_sold(hass, aioclient_mock):
+    stand_in(aioclient_mock)
+    entry = tracker_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    reg = er.async_get(hass)
+    ents = {e.unique_id: e.entity_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    eid = lambda uid: ents[f"{entry.entry_id}_{uid}"]  # noqa: E731
+
+    hok_milk = hass.states.get(eid(f"l1_s-hok_{MILK}"))
+    assert float(hok_milk.state) == 4.0
+    a = hok_milk.attributes
+    assert a["deal"] == "2 for $8.00: you pay $8.00 for 2, $4.00 each"
+    assert a["you_pay_for_deal"] == 8.0 and a["shelf_price"] == 4.99 and a["lowest_in_31_days"] is True
+    assert a["unit_of_measurement"] == "NZD" and a["state_class"] == "measurement"
+
+    grey_choc_club = hass.states.get(eid(f"l1_s-grey_{CHOC}_club"))
+    assert float(grey_choc_club.state) == 3.99 and "Club+" in grey_choc_club.attributes["deal"]
+    assert float(hass.states.get(eid(f"l1_s-grey_{CHOC}")).state) == 5.49
+    # Hokitika has no Club+ sensors
+    assert f"{entry.entry_id}_l1_s-hok_{MILK}_club" not in ents
+
+    cheapest = hass.states.get(eid(f"l1_{MILK}_cheapest"))
+    assert float(cheapest.state) == 4.0 and cheapest.attributes["store"] == "New World Hokitika"
+    mince = hass.states.get(eid(f"l1_{MINCE}_cheapest"))
+    assert float(mince.state) == 17.99
+
+    # chocolate isn't sold at Hokitika: a Repairs notice, the sensor has no price
+    iid = f"not_sold_l1_s-hok_{CHOC}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, iid)
+    assert hass.states.get(eid(f"l1_s-hok_{CHOC}")).state == "unavailable"
+
+    # "stop following it at this store"
+    from custom_components.new_world.repairs import async_create_fix_flow
+
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, iid)
+    flow = await async_create_fix_flow(hass, iid, issue.data)
+    flow.hass = hass
+    r = await flow.async_step_remove()
+    assert r["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options["lists"]["l1"]["excluded"] == {"s-hok": [CHOC]}
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, iid)
+    assert not reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-hok_{CHOC}")
+
+
+async def test_tracker_does_not_ask_again_after_restart(hass, aioclient_mock):
+    calls = []
+    stand_in(aioclient_mock, calls=calls)
+    entry = tracker_entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    n = len(calls)
+    assert n == 2   # one request per store
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(calls) == n
+    await hass.services.async_call(DOMAIN, "check_prices", {}, blocking=True)
+    assert len(calls) == n + 2
+
+
+async def test_tracker_options_search_paste_remove(hass, aioclient_mock):
+    calls = []
+    stand_in(aioclient_mock, calls=calls)
+    entry = tracker_entry(products=(MILK,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    assert r["type"] == data_entry_flow.FlowResultType.MENU and r["step_id"] == "top"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pick_list"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"list": "l1"})
+    assert r["step_id"] == "list"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "search"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"query": "chocolate"})
+    assert r["step_id"] == "results"
+    assert "Chocolate Block" in r["description_placeholders"]["results"]
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"products": [CHOC]})
+    assert r["step_id"] == "list"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "paste"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"url": "not a link"})
+    assert r["errors"] == {"base": "bad_link"}
+    r = await hass.config_entries.options.async_configure(
+        r["flow_id"], {"url": "https://www.newworld.co.nz/shop/product/5000003_kgm_000nw?name=beef-mince"}
+    )
+    assert r["step_id"] == "list"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "add_store"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"stores": ["s-hok"], "club": False})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "top"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "save"})
+    assert r["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    lst = entry.options["lists"]["l1"]
+    assert set(lst["products"]) == {MILK, CHOC, MINCE} and set(lst["stores"]) == {"s-grey", "s-hok"}
+    assert lst["products"][MINCE]["name"] == "Beef Mince"
+    reg = er.async_get(hass)
+    ents = {e.unique_id: e.entity_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    assert float(hass.states.get(ents[f"{entry.entry_id}_l1_s-hok_{MINCE}"]).state) == 17.99
+
+    # remove the milk and delete its history
+    coord = entry.runtime_data
+    assert f"s-grey|{MILK}" in coord.history
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pick_list"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"list": "l1"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "remove_products"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"products": [MILK], "history": "delete"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "top"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "save"})
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    assert f"s-grey|{MILK}" not in coord.history
+    assert not reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{MILK}")
+
+
+async def test_purchase_compared(hass, aioclient_mock):
+    account_stand_in(aioclient_mock, paid=9.58, qty=2)
+    stand_in(aioclient_mock)
+    acct = MockConfigEntry(domain=DOMAIN, title="Dean", unique_id="123",
+                           data={"name": "Dean", "since": "2026-01-01", "cookie": "a=b"})
+    acct.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(acct.entry_id)
+    entry = tracker_entry(products=(MILK,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coord.history[f"s-grey|{MILK}"][yesterday] = [4.29, 4.29]
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    reg = er.async_get(hass)
+    eid = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{MILK}")
+    a = hass.states.get(eid).attributes
+    assert a["last_paid_each"] == 4.79 and a["last_bought_by"] == "Dean"
+    assert a["lowest_31_days_when_bought"] == 4.29
+    assert a["paid_over_lowest"] == 0.5
+    assert a["lowest_31_days"] == 4.29 and a["lowest_in_31_days"] is False
+
+
+async def test_visitor_turned_away_borrows_account_key(hass, aioclient_mock):
+    async def token(method, url, data):
+        if data == {}:   # the tracker, as a visitor
+            return AiohttpClientMockResponse("POST", url, status=403, text="<html>Just a moment</html>")
+        return AiohttpClientMockResponse("POST", url, json={"access_token": "person.key.x"})
+
+    aioclient_mock.post(GUEST_TOKEN_URL, side_effect=token)
+    account_stand_in(aioclient_mock)   # its own token mock comes after, and isn't reached
+    stand_in(aioclient_mock)
+    acct = MockConfigEntry(domain=DOMAIN, title="Dean", unique_id="123",
+                           data={"name": "Dean", "since": "2026-01-01", "cookie": "a=b"})
+    acct.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(acct.entry_id)
+    entry = tracker_entry(products=(MILK,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.client.borrowed is True
+    assert entry.runtime_data.latest[f"s-grey|{MILK}"]["price"] == 4.79
+
+
+async def test_keep_watching_and_failed_check(hass, aioclient_mock):
+    stand_in(aioclient_mock)
+    entry = tracker_entry(products=(CHOC,), stores=("s-grey", "s-hok"))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    iid = f"not_sold_l1_s-hok_{CHOC}"
+    from custom_components.new_world.repairs import async_create_fix_flow
+
+    flow = await async_create_fix_flow(hass, iid, ir.async_get(hass).async_get_issue(DOMAIN, iid).data)
+    flow.hass = hass
+    await flow.async_step_keep()
+    ir.async_delete_issue(hass, DOMAIN, iid)   # what Repairs does once the flow finishes
+    coord = entry.runtime_data
+    # New World goes away: the last prices stay on show
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(GUEST_TOKEN_URL, status=500, text="oops")
+    aioclient_mock.post(PRODUCTS_URL, status=503, text="{}")
+    await coord.async_check_now()
+    await hass.async_block_till_done()
+    assert coord.last_problem
+    reg = er.async_get(hass)
+    eid = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}")
+    assert float(hass.states.get(eid).state) == 5.49
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, iid)   # kept: not asked again
