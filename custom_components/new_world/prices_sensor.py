@@ -32,9 +32,21 @@ async def async_setup_prices(hass: HomeAssistant, entry: ConfigEntry, async_add_
     keep = {e.unique_id for e in entities}
     registry = er.async_get(hass)
     for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if ent.unique_id not in keep:
+        if ent.domain == "sensor" and ent.unique_id not in keep:
             registry.async_remove(ent.entity_id)
     async_add_entities(entities)
+
+
+def list_device(entry: ConfigEntry, list_id: str) -> DeviceInfo:
+    """Each watch list shows in Home Assistant as a device of its own."""
+    lst = watch_lists(entry).get(list_id, {})
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"{entry.entry_id}_{list_id}")},
+        name=f"Watch list: {lst.get('name') or list_id}",
+        manufacturer="New World (unofficial)",
+        model="Price watch list",
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 class _Base(CoordinatorEntity[PriceCoordinator], SensorEntity):
@@ -51,13 +63,7 @@ class _Base(CoordinatorEntity[PriceCoordinator], SensorEntity):
         entry = coord.config_entry
         lst = watch_lists(entry).get(list_id, {})
         self._info = lst.get("products", {}).get(product_id, {})
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry.entry_id}_{list_id}")},
-            name=f"Watch list: {lst.get('name') or list_id}",
-            manufacturer="New World (unofficial)",
-            model="Price watch list",
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = list_device(entry, list_id)
         self._attr_entity_picture = self._info.get("image")
 
     def _label(self) -> str:

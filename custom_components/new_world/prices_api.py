@@ -356,3 +356,16 @@ class PriceClient:
             return find_products(data)[:SEARCH_RESULTS]
         assert last is not None
         raise last
+
+
+def one_line(item: dict) -> str:
+    """A product as one line of text: name, size, today's price, and any deal."""
+    bits = [item.get("name") or item["product_id"]]
+    if item.get("size"):
+        bits.append(item["size"])
+    bits.append(money(item.get("price")) + (" per kg" if item.get("per") == "kg" else ""))
+    if deal := describe_deal(item.get("deal"), item.get("per") or "each"):
+        bits.append(deal)
+    if item.get("club_price") is not None and item.get("price") is not None and item["club_price"] < item["price"]:
+        bits.append(f"Club+ {money(item['club_price'])}")
+    return " · ".join(bits)

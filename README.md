@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.3.2, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
+**Status: version 0.4.0, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
 
 ## What you get
 
@@ -52,16 +52,23 @@ data:
 - `new_world.get_orders` returns the stored shops, newest first. Optional: `account`, `since`, `limit`.
 - `new_world.refresh` checks straight away. Optional: `account`.
 
-## Price tracker (new in 0.3.0, not yet tried against the real site)
+## Price tracker (new in 0.3.0)
 
 Follow the price of products you choose at the New World stores you choose, once a day. It needs no sign-in.
 
-**Add it:** in Home Assistant go to **Settings, Devices and services, New World, Add service** and choose **Track product prices**. Name your first watch list, pick its store and choose whether to also track the Club+ price there.
+**Add it:** in Home Assistant go to **Settings, Devices and services, New World, Add service** and choose **Track product prices**. Name your first watch list, pick its store and choose whether to also track the Club+ price there. Then add products: type what you're looking for, or paste a product page's address, and tick what you want. When you're done, leave the box empty and press Submit.
 
-**Change it:** open the **Price tracker** entry and press **Configure**. There you can:
+**Add products from the watch list's page:** each watch list has its own page (Settings, Devices and services, New World, then the list). Its controls are:
+
+- **Find a product:** type words or paste a product link, and press Enter.
+- **Search results:** what was found, with the first already picked. Pick another if you like.
+- **Add to watch list:** adds the picked product. Its price shows straight away.
+- **Product to remove** and **Remove from watch list:** take a product off the list. Its price history is kept.
+
+**Change everything else:** open the **Price tracker** entry and press **Configure**. With one watch list it opens straight into it. There you can:
 
 - make more watch lists, rename or delete them
-- add products by searching (with pictures, size and today's price) or by pasting a product page's address
+- add products by searching (with pictures, size and today's price) or by pasting a product page's address in the same box
 - add more stores to a list. A list is linked: every product on it is followed at every one of its stores
 - turn the Club+ price on or off for each store on each list, or remove stores
 - check prices now
@@ -98,7 +105,7 @@ actions:
 
 How it works, and what isn't checked yet:
 
-- It asks New World's website for prices the way the site does for a visitor who isn't signed in. These requests were taken from open-source tools that read New World's prices. **They have not yet been tried from Home Assistant against the real site.** If New World won't let a visitor in, the tracker borrows the sign-in of an account added here.
+- It asks New World's website for prices the way the site does for a visitor who isn't signed in. If New World won't let a visitor in, the tracker borrows the sign-in of an account added here.
 - Prices are per store. New World has no island-wide price, so compare stores by adding them to a list.
 - How specials arrive was also taken from those tools. If a deal shows wrongly, the "Download diagnostics" file and the sensor's attributes help work out why.
 - The price on a shop's line is taken to be for the whole line (for example 2 milk), so "paid each" is that divided by the quantity. This hasn't been checked against a real receipt yet.

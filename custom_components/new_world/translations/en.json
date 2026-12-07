@@ -90,7 +90,7 @@
       },
       "prices_list": {
         "title": "Your first watch list",
-        "description": "A watch list is a set of products followed at one or more stores. Add products to it afterwards under Configure. You can add more stores and more lists there too.",
+        "description": "A watch list is a set of products followed at one or more stores. Next you'll add products to it. You can add more stores and more lists later, under Configure.",
         "data": {
           "name": "Name of the list",
           "store": "Store",
@@ -98,6 +98,20 @@
         },
         "data_description": {
           "club": "Adds a second sensor for each product with the price a Club+ member pays."
+        }
+      },
+      "search": {
+        "title": "Add products",
+        "description": "Type what you're looking for, or paste the address of a product's page on newworld.co.nz. Products are looked up at {store}, and each one is followed at every store on the list.\n\n**Added so far:**\n{added}\n\nWhen you've added everything, leave the box empty and press Submit to finish setting up. You can add more later, under Configure or on the watch list's own page.\n\n{detail}",
+        "data": {
+          "query": "Search, or paste a product link"
+        }
+      },
+      "results": {
+        "title": "Pick products",
+        "description": "At {store}. The pictures are only to look at: to add a product, **tick its number in the list below**, then press Submit.\n\n{results}",
+        "data": {
+          "products": "Tick the products to add"
         }
       }
     },
@@ -159,8 +173,7 @@
         "title": "{name}",
         "description": "**Stores:** {stores}\n\n**Products:**\n{products}",
         "menu_options": {
-          "search": "Add products by searching",
-          "paste": "Add a product from its link",
+          "search": "Add products (search or paste a link)",
           "remove_products": "Remove products",
           "add_store": "Add stores",
           "store_settings": "Club+ prices and removing stores",
@@ -171,10 +184,10 @@
         }
       },
       "search": {
-        "title": "Search",
-        "description": "Searches what {store} sells. A product added here is followed at every store on the list.\n\n{detail}",
+        "title": "Add products",
+        "description": "Type what you're looking for, or paste the address of a product's page on newworld.co.nz. Products are looked up at {store}, and each one is followed at every store on the list.\n\n**Added so far:**\n{added}\n\nWhen you've added everything, leave the box empty and press Submit.\n\n{detail}",
         "data": {
-          "query": "Search for"
+          "query": "Search, or paste a product link"
         }
       },
       "results": {
@@ -182,13 +195,6 @@
         "description": "At {store}. The pictures are only to look at: to add a product, **tick its number in the list below**, then press Submit.\n\n{results}",
         "data": {
           "products": "Tick the products to add"
-        }
-      },
-      "paste": {
-        "title": "Add from a link",
-        "description": "Paste the address of the product's page on newworld.co.nz (it looks like newworld.co.nz/shop/product/5046503_ea_000nw). Its price is checked at {store} straight away.\n\n{detail}",
-        "data": {
-          "url": "Product page address"
         }
       },
       "remove_products": {
@@ -234,7 +240,6 @@
     "error": {
       "cannot_connect": "That didn't work. The reason is shown above.",
       "nothing_found": "Nothing at that store matched. Try other words.",
-      "bad_link": "That doesn't look like a New World product page address.",
       "last_store": "A list needs at least one store. To stop following it altogether, delete the list."
     },
     "abort": {

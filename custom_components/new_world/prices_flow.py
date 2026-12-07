@@ -15,7 +15,7 @@ from homeassistant.helpers import selector
 from .api import NewWorldError
 from .const import CONF_KIND, CONF_LISTS, DOMAIN, KIND_PRICES, PRICE_TRACKER_ID
 from .prices import PriceCoordinator, make_client, pair, watched
-from .prices_api import PriceClient, describe_deal, money, name_from, product_id_from
+from .prices_api import PriceClient, one_line
 
 KEEP = "keep"
 DELETE = "delete"
@@ -57,18 +57,7 @@ def _product_entry(item: dict) -> dict:
     return {k: item.get(k) for k in ("name", "brand", "size", "image")}
 
 
-def _line(item: dict) -> str:
-    """One search result as text: name, size, today's price, and any deal."""
-    bits = [item.get("name") or item["product_id"]]
-    if item.get("size"):
-        bits.append(item["size"])
-    price = money(item.get("price")) + (" per kg" if item.get("per") == "kg" else "")
-    bits.append(price)
-    if deal := describe_deal(item.get("deal"), item.get("per") or "each"):
-        bits.append(deal)
-    if item.get("club_price") is not None and item.get("price") is not None and item["club_price"] < item["price"]:
-        bits.append(f"Club+ {money(item['club_price'])}")
-    return " · ".join(bits)
+_line = one_line
 
 
 def _picture_list(items: list[dict]) -> str:
@@ -80,11 +69,99 @@ def _picture_list(items: list[dict]) -> str:
     return "\n\n---\n\n".join(rows)
 
 
-class PriceSetupMixin:
+def _added(lst: dict) -> str:
+    names = [f"{p.get('name') or pid}{' ' + p['size'] if p.get('size') else ''}" for pid, p in lst["products"].items()]
+    return "\n".join(f"- {n}" for n in names) or "Nothing yet."
+
+
+class _Picker:
+    """Adding products to a watch list: one box for words or a product link, then tick what to add.
+    Shared by the setup form and Configure. After ticking, it comes back to the box; an empty box finishes."""
+
+    _found: list[dict] = []
+
+    def _picking(self) -> dict:
+        raise NotImplementedError
+
+    def _picking_client(self) -> PriceClient:
+        raise NotImplementedError
+
+    async def _picked_all(self) -> ConfigFlowResult:
+        raise NotImplementedError
+
+    def _picking_store(self) -> dict:
+        sid, s = next(iter(self._picking()["stores"].items()))
+        return {"id": sid, "name": s["name"], "island": s.get("island")}
+
+    async def async_step_search(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        detail = ""
+        store = self._picking_store()
+        if user_input is not None:
+            query = (user_input.get("query") or "").strip()
+            if not query:
+                return await self._picked_all()
+            try:
+                self._found = await self._picking_client().async_search(store, query)
+            except NewWorldError as err:
+                errors["base"], detail = "cannot_connect", str(err)
+            else:
+                if self._found:
+                    return await self.async_step_results()
+                errors["base"] = "nothing_found"
+        return self.async_show_form(
+            step_id="search",
+            data_schema=vol.Schema({vol.Optional("query"): selector.TextSelector()}),
+            errors=errors,
+            description_placeholders={"store": store["name"], "detail": detail, "added": _added(self._picking())},
+        )
+
+    async def async_step_results(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        lst = self._picking()
+        if user_input is not None:
+            picked = set(user_input.get("products") or [])
+            for item in self._found:
+                if item["product_id"] in picked:
+                    lst["products"][item["product_id"]] = _product_entry(item)
+            return await self.async_step_search()
+        have = lst["products"]
+        choices = [
+            selector.SelectOptionDict(
+                value=i["product_id"],
+                label=f"{n}. {_line(i)}" + (" (already on this list)" if i["product_id"] in have else ""),
+            )
+            for n, i in enumerate(self._found, 1)
+        ]
+        # with just one result, it is ticked already
+        default = [self._found[0]["product_id"]] if len(self._found) == 1 else []
+        return self.async_show_form(
+            step_id="results",
+            data_schema=vol.Schema(
+                {vol.Optional("products", default=default): _select(choices, multiple=True, dropdown=False)}
+            ),
+            description_placeholders={"store": self._picking_store()["name"], "results": _picture_list(self._found)},
+        )
+
+
+class PriceSetupMixin(_Picker):
     """The setup form's steps for adding the price tracker. Mixed into the integration's own setup form."""
 
     _price_client: PriceClient | None = None
     _price_stores: list[dict] | None = None
+    _new_lists: dict[str, dict] | None = None
+
+    def _picking(self) -> dict:
+        assert self._new_lists
+        return next(iter(self._new_lists.values()))
+
+    def _picking_client(self) -> PriceClient:
+        assert self._price_client
+        return self._price_client
+
+    async def _picked_all(self) -> ConfigFlowResult:
+        return self.async_create_entry(
+            title="Price tracker", data={CONF_KIND: KIND_PRICES}, options={CONF_LISTS: self._new_lists}
+        )
 
     async def async_step_prices(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if any(e.unique_id == PRICE_TRACKER_ID for e in self._async_current_entries(include_ignore=False)):
@@ -108,18 +185,15 @@ class PriceSetupMixin:
         stores = self._price_stores or []
         if user_input is not None:
             store = next(s for s in stores if s["id"] == user_input["store"])
-            lid = uuid.uuid4().hex[:8]
-            lists = {
-                lid: {
+            self._new_lists = {
+                uuid.uuid4().hex[:8]: {
                     "name": user_input["name"].strip() or "Watch list",
                     "stores": {store["id"]: _store_entry(store, user_input.get("club", False))},
                     "products": {},
                     "excluded": {},
                 }
             }
-            return self.async_create_entry(
-                title="Price tracker", data={CONF_KIND: KIND_PRICES}, options={CONF_LISTS: lists}
-            )
+            return await self.async_step_search()
         return self.async_show_form(
             step_id="prices_list",
             data_schema=vol.Schema(
@@ -132,7 +206,7 @@ class PriceSetupMixin:
         )
 
 
-class PriceOptionsFlow(OptionsFlow):
+class PriceOptionsFlow(_Picker, OptionsFlow):
     """Configure: the watch lists. Changes are held until "Save and close"."""
 
     def __init__(self) -> None:
@@ -143,6 +217,16 @@ class PriceOptionsFlow(OptionsFlow):
         self._forget_entities: set[str] = set()   # ...and whose sensors' recorded history is to be deleted
 
     # ---- helpers
+
+    def _picking(self) -> dict:
+        return self._cur
+
+    def _picking_client(self) -> PriceClient:
+        assert self._coord
+        return self._coord.client
+
+    async def _picked_all(self) -> ConfigFlowResult:
+        return await self.async_step_list()
 
     @property
     def _coord(self) -> PriceCoordinator | None:
@@ -157,10 +241,6 @@ class PriceOptionsFlow(OptionsFlow):
     def _cur(self) -> dict:
         assert self._lists is not None and self._list is not None
         return self._lists[self._list]
-
-    def _first_store(self) -> dict:
-        sid, s = next(iter(self._cur["stores"].items()))
-        return {"id": sid, "name": s["name"], "island": s.get("island")}
 
     def _still_watched(self) -> set[str]:
         return {pair(s, p) for lst in (self._lists or {}).values() for s, p in watched(lst)}
@@ -181,6 +261,10 @@ class PriceOptionsFlow(OptionsFlow):
         self._start()
         if self._coord is None:
             return self.async_abort(reason="not_running")
+        if self._lists and len(self._lists) == 1:
+            # just one list: straight into it
+            self._list = next(iter(self._lists))
+            return await self.async_step_list()
         return await self.async_step_top()
 
     async def async_step_top(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -285,7 +369,7 @@ class PriceOptionsFlow(OptionsFlow):
 
     async def async_step_list(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         lst = self._cur
-        menu = ["search", "paste"]
+        menu = ["search"]
         if lst["products"]:
             menu.append("remove_products")
         menu += ["add_store", "store_settings", "rename_list", "delete_list", "top", "save"]
@@ -299,79 +383,6 @@ class PriceOptionsFlow(OptionsFlow):
             step_id="list",
             menu_options=menu,
             description_placeholders={"name": lst["name"], "stores": stores, "products": products},
-        )
-
-    def _add(self, items: list[dict]) -> None:
-        for item in items:
-            self._cur["products"][item["product_id"]] = _product_entry(item)
-
-    async def async_step_search(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        detail = ""
-        store = self._first_store()
-        if user_input is not None:
-            try:
-                self._found = await self._coord.client.async_search(store, user_input["query"])  # type: ignore[union-attr]
-            except NewWorldError as err:
-                errors["base"], detail = "cannot_connect", str(err)
-            else:
-                if self._found:
-                    return await self.async_step_results()
-                errors["base"] = "nothing_found"
-        return self.async_show_form(
-            step_id="search",
-            data_schema=vol.Schema({vol.Required("query"): selector.TextSelector()}),
-            errors=errors,
-            description_placeholders={"store": store["name"], "detail": detail},
-        )
-
-    async def async_step_results(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is not None:
-            picked = set(user_input.get("products") or [])
-            self._add([i for i in self._found if i["product_id"] in picked])
-            return await self.async_step_list()
-        have = self._cur["products"]
-        choices = [
-            selector.SelectOptionDict(
-                value=i["product_id"],
-                label=f"{n}. {_line(i)}" + (" (already on this list)" if i["product_id"] in have else ""),
-            )
-            for n, i in enumerate(self._found, 1)
-        ]
-        return self.async_show_form(
-            step_id="results",
-            data_schema=vol.Schema({vol.Optional("products", default=[]): _select(choices, multiple=True, dropdown=False)}),
-            description_placeholders={"store": self._first_store()["name"], "results": _picture_list(self._found)},
-        )
-
-    async def async_step_paste(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        detail = ""
-        store = self._first_store()
-        if user_input is not None:
-            pid = product_id_from(user_input["url"])
-            if not pid:
-                errors["base"] = "bad_link"
-            else:
-                try:
-                    got = await self._coord.client.async_prices(store, [pid])  # type: ignore[union-attr]
-                except NewWorldError as err:
-                    errors["base"], detail = "cannot_connect", str(err)
-                else:
-                    from .prices_api import image_for
-
-                    item = got.get(pid) or {
-                        "product_id": pid,
-                        "name": name_from(user_input["url"]) or pid,
-                        "image": image_for(pid),
-                    }
-                    self._add([item])
-                    return await self.async_step_list()
-        return self.async_show_form(
-            step_id="paste",
-            data_schema=vol.Schema({vol.Required("url"): selector.TextSelector()}),
-            errors=errors,
-            description_placeholders={"store": store["name"], "detail": detail},
         )
 
     async def async_step_remove_products(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

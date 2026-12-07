@@ -158,10 +158,24 @@ async def test_tracker_setup_form(hass, aioclient_mock):
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
     assert r["step_id"] == "prices_list"
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"name": "Basics", "store": "s-grey", "club": True})
+    # straight on to adding products
+    assert r["step_id"] == "search"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"query": "chocolate"})
+    assert r["step_id"] == "results"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"products": [CHOC]})
+    assert r["step_id"] == "search" and "Chocolate Block" in r["description_placeholders"]["added"]
+    # a pasted link works in the same box (one result: ticked already)
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"query": "https://www.newworld.co.nz/shop/product/5000001_ea_000nw?name=blue-milk"}
+    )
+    assert r["step_id"] == "results"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"products": [MILK]})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
     assert r["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
     lists = r["result"].options["lists"]
     (lst,) = lists.values()
     assert lst["stores"] == {"s-grey": {"name": "New World Greymouth", "island": "SI", "club": True}}
+    assert set(lst["products"]) == {CHOC, MILK}
     await hass.async_block_till_done()
     # only one tracker
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
@@ -258,10 +272,8 @@ async def test_tracker_options_search_paste_remove(hass, aioclient_mock):
     await hass.async_block_till_done()
 
     r = await hass.config_entries.options.async_init(entry.entry_id)
-    assert r["type"] == data_entry_flow.FlowResultType.MENU and r["step_id"] == "top"
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pick_list"})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"list": "l1"})
-    assert r["step_id"] == "list"
+    # only one list: straight into it
+    assert r["type"] == data_entry_flow.FlowResultType.MENU and r["step_id"] == "list"
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "search"})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"query": "chocolate"})
     assert r["step_id"] == "results"
@@ -270,13 +282,14 @@ async def test_tracker_options_search_paste_remove(hass, aioclient_mock):
     (choice,) = r["data_schema"].schema["products"].config["options"]
     assert choice["label"].startswith("1. Chocolate Block")
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"products": [CHOC]})
-    assert r["step_id"] == "list"
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "paste"})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"url": "not a link"})
-    assert r["errors"] == {"base": "bad_link"}
+    assert r["step_id"] == "search"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"query": "nothing like this"})
+    assert r["errors"] == {"base": "nothing_found"}
     r = await hass.config_entries.options.async_configure(
-        r["flow_id"], {"url": "https://www.newworld.co.nz/shop/product/5000003_kgm_000nw?name=beef-mince"}
+        r["flow_id"], {"query": "https://www.newworld.co.nz/shop/product/5000003_kgm_000nw?name=beef-mince"}
     )
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"products": [MINCE]})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {})
     assert r["step_id"] == "list"
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "add_store"})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"stores": ["s-hok"], "club": False})
@@ -295,8 +308,6 @@ async def test_tracker_options_search_paste_remove(hass, aioclient_mock):
     coord = entry.runtime_data
     assert f"s-grey|{MILK}" in coord.history
     r = await hass.config_entries.options.async_init(entry.entry_id)
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pick_list"})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"list": "l1"})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "remove_products"})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"products": [MILK], "history": "delete"})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "top"})
@@ -378,3 +389,52 @@ async def test_keep_watching_and_failed_check(hass, aioclient_mock):
     eid = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}")
     assert float(hass.states.get(eid).state) == 5.49
     assert not ir.async_get(hass).async_get_issue(DOMAIN, iid)   # kept: not asked again
+
+
+async def test_controls_on_the_list_page(hass, aioclient_mock):
+    stand_in(aioclient_mock)
+    entry = tracker_entry(products=(MILK,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    reg = er.async_get(hass)
+    eid = lambda d, k: reg.async_get_entity_id(d, DOMAIN, f"{entry.entry_id}_l1_{k}")  # noqa: E731
+    find, results, add = eid("text", "find"), eid("select", "results"), eid("button", "add")
+    pick, remove = eid("select", "remove_pick"), eid("button", "remove")
+    assert all((find, results, add, pick, remove))
+    # all on the watch list's own page
+    from homeassistant.helpers import device_registry as dr
+    dev = dr.async_get(hass).async_get_device({(DOMAIN, f"{entry.entry_id}_l1")})
+    assert {reg.async_get(e).device_id for e in (find, results, add)} == {dev.id}
+    assert hass.states.get(results).state == "Search for a product first"
+
+    # pressing Add before searching says what to do
+    from homeassistant.exceptions import HomeAssistantError
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("button", "press", {"entity_id": add}, blocking=True)
+
+    await hass.services.async_call("text", "set_value", {"entity_id": find, "value": "chocolate"}, blocking=True)
+    st = hass.states.get(results)
+    assert st.state.startswith("1. Chocolate Block") and st.attributes["entity_picture"]
+    await hass.services.async_call("button", "press", {"entity_id": add}, blocking=True)
+    await hass.async_block_till_done()
+    assert set(entry.options["lists"]["l1"]["products"]) == {MILK, CHOC}
+    # its price shows straight away, and the results now say it's on the list
+    sensor = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}")
+    assert float(hass.states.get(sensor).state) == 5.49
+    assert hass.states.get(results).state.endswith("(on this list)")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("button", "press", {"entity_id": add}, blocking=True)
+
+    # nothing found
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("text", "set_value", {"entity_id": find, "value": "zzz"}, blocking=True)
+
+    # remove the milk
+    assert hass.states.get(pick).state == "Pick a product to remove"
+    await hass.services.async_call("select", "select_option", {"entity_id": pick, "option": "Blue Milk"}, blocking=True)
+    await hass.services.async_call("button", "press", {"entity_id": remove}, blocking=True)
+    await hass.async_block_till_done()
+    assert set(entry.options["lists"]["l1"]["products"]) == {CHOC}
+    assert not reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{MILK}")
+    assert reg.async_get_entity_id("text", DOMAIN, f"{entry.entry_id}_l1_find")   # controls stay

@@ -39,6 +39,8 @@ from .const import (
 from .coordinator import NewWorldCoordinator, _when, public
 
 PLATFORMS = [Platform.SENSOR]
+# the price tracker also has controls on each watch list's page for adding and removing products
+PRICE_PLATFORMS = [Platform.SENSOR, Platform.TEXT, Platform.SELECT, Platform.BUTTON]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type NewWorldConfigEntry = ConfigEntry[NewWorldCoordinator]
@@ -109,7 +111,7 @@ async def _async_setup_prices(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_reload))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, PRICE_PLATFORMS)
     return True
 
 
@@ -161,6 +163,8 @@ async def _async_reload(hass: HomeAssistant, entry: NewWorldConfigEntry) -> None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: NewWorldConfigEntry) -> bool:
+    if entry.data.get(CONF_KIND) == KIND_PRICES:
+        return await hass.config_entries.async_unload_platforms(entry, PRICE_PLATFORMS)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
