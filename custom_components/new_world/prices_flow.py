@@ -77,7 +77,7 @@ def _picture_list(items: list[dict]) -> str:
     for n, item in enumerate(items, 1):
         pic = f"<img src=\"{item['image']}\" width=\"48\" height=\"48\"> " if item.get("image") else ""
         rows.append(f"**{n}.** {pic}**{item.get('name') or item['product_id']}** · {' · '.join(_line(item).split(' · ')[1:])}")
-    return "\n\n".join(rows)
+    return "\n\n---\n\n".join(rows)
 
 
 class PriceSetupMixin:
@@ -288,7 +288,7 @@ class PriceOptionsFlow(OptionsFlow):
         menu = ["search", "paste"]
         if lst["products"]:
             menu.append("remove_products")
-        menu += ["add_store", "store_settings", "rename_list", "delete_list", "top"]
+        menu += ["add_store", "store_settings", "rename_list", "delete_list", "top", "save"]
         products = "\n".join(
             f"- {p.get('name') or pid}{' ' + p['size'] if p.get('size') else ''}" for pid, p in lst["products"].items()
         ) or "No products yet."

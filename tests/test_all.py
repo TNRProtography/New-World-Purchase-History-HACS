@@ -280,7 +280,7 @@ async def test_tracker_options_search_paste_remove(hass, aioclient_mock):
     assert r["step_id"] == "list"
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "add_store"})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"stores": ["s-hok"], "club": False})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "top"})
+    assert "save" in r["menu_options"]   # saving straight from the list
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "save"})
     assert r["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()

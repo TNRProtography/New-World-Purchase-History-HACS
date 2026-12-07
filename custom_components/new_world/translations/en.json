@@ -166,7 +166,8 @@
           "store_settings": "Club+ prices and removing stores",
           "rename_list": "Rename this list",
           "delete_list": "Delete this list",
-          "top": "Back"
+          "top": "Back to all watch lists",
+          "save": "Save and close"
         }
       },
       "search": {
