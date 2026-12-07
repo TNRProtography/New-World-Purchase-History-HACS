@@ -217,14 +217,19 @@ async def test_tracker_sensors_and_not_sold(hass, aioclient_mock):
     assert a["you_pay_for_deal"] == 8.0 and a["shelf_price"] == 4.99 and a["lowest_in_31_days"] is True
     assert a["unit_of_measurement"] == "NZD" and a["state_class"] == "measurement"
 
-    grey_choc_club = hass.states.get(eid(f"l1_s-grey_{CHOC}_club"))
-    assert float(grey_choc_club.state) == 3.99 and "Club+" in grey_choc_club.attributes["deal"]
-    assert float(hass.states.get(eid(f"l1_s-grey_{CHOC}")).state) == 5.49
-    # Hokitika has no Club+ sensors
-    assert f"{entry.entry_id}_l1_s-hok_{MILK}_club" not in ents
+    # Club+ is part of the same sensor, not a sensor of its own
+    grey_choc = hass.states.get(eid(f"l1_s-grey_{CHOC}"))
+    assert float(grey_choc.state) == 5.49
+    ca = grey_choc.attributes
+    assert ca["club_price"] == 3.99 and "Club+" in ca["club_deal"] and ca["club_saves"] == 1.5
+    assert ca["club_lowest_31_days"] == 3.99 and ca["club_lowest_in_31_days"] is True
+    assert not any(u.endswith("_club") for u in ents)
+    # Hokitika doesn't track Club+ prices
+    assert "club_price" not in hok_milk.attributes
 
     cheapest = hass.states.get(eid(f"l1_{MILK}_cheapest"))
     assert float(cheapest.state) == 4.0 and cheapest.attributes["store"] == "New World Hokitika"
+    assert cheapest.attributes["club_price"] == 4.79 and cheapest.attributes["club_store"] == "New World Greymouth"
     mince = hass.states.get(eid(f"l1_{MINCE}_cheapest"))
     assert float(mince.state) == 17.99
 
@@ -414,11 +419,26 @@ async def test_controls_on_the_list_page(hass, aioclient_mock):
         await hass.services.async_call("button", "press", {"entity_id": add}, blocking=True)
 
     await hass.services.async_call("text", "set_value", {"entity_id": find, "value": "chocolate"}, blocking=True)
+    assert hass.states.get(find).state == ""   # the box stays empty, so searches don't fill Activity
     st = hass.states.get(results)
     assert st.state.startswith("1. Chocolate Block") and st.attributes["entity_picture"]
+    # adding doesn't reload the tracker: the other entities never go unavailable
+    changes = []
+    from homeassistant.core import callback
+
+    @callback
+    def changed(e):
+        # Activity only lists changes of state, not of attributes
+        old, new = e.data["old_state"], e.data["new_state"]
+        if not old or not new or old.state != new.state:
+            changes.append(e.data["entity_id"])
+
+    hass.bus.async_listen("state_changed", changed)
     await hass.services.async_call("button", "press", {"entity_id": add}, blocking=True)
     await hass.async_block_till_done()
     assert set(entry.options["lists"]["l1"]["products"]) == {MILK, CHOC}
+    milk = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{MILK}")
+    assert milk not in changes and find not in changes and pick not in changes
     # its price shows straight away, and the results now say it's on the list
     sensor = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}")
     assert float(hass.states.get(sensor).state) == 5.49
@@ -438,3 +458,44 @@ async def test_controls_on_the_list_page(hass, aioclient_mock):
     assert set(entry.options["lists"]["l1"]["products"]) == {CHOC}
     assert not reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{MILK}")
     assert reg.async_get_entity_id("text", DOMAIN, f"{entry.entry_id}_l1_find")   # controls stay
+
+
+async def test_old_club_sensors_go(hass, aioclient_mock):
+    """Sensors from 0.3.x that showed only the Club+ price are taken away; the main ones keep their ids."""
+    stand_in(aioclient_mock)
+    entry = tracker_entry(products=(CHOC,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    reg = er.async_get(hass)
+    old = reg.async_get_or_create("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}_club", config_entry=entry)
+    main = reg.async_get_or_create("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}", config_entry=entry,
+                                   suggested_object_id="choc_kept_id")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not reg.async_get(old.entity_id)
+    assert hass.states.get(main.entity_id).attributes["club_price"] == 3.99
+
+
+async def test_list_rename_and_delete_follow_without_reload(hass, aioclient_mock):
+    stand_in(aioclient_mock)
+    entry = tracker_entry(products=(MILK,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    from homeassistant.helpers import device_registry as dr
+    devs = dr.async_get(hass)
+    lists = {**entry.options["lists"]}
+    lists["l1"] = {**lists["l1"], "name": "Treats"}
+    lists["l2"] = {"name": "Other", "stores": {"s-hok": {"name": "New World Hokitika", "island": "SI", "club": False}},
+                   "products": {MINCE: {"name": "Beef Mince"}}, "excluded": {}}
+    hass.config_entries.async_update_entry(entry, options={"lists": lists})
+    await hass.async_block_till_done()
+    assert devs.async_get_device({(DOMAIN, f"{entry.entry_id}_l1")}).name == "Watch list: Treats"
+    reg = er.async_get(hass)
+    mince = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l2_s-hok_{MINCE}")
+    assert float(hass.states.get(mince).state) == 17.99
+    assert reg.async_get_entity_id("text", DOMAIN, f"{entry.entry_id}_l2_find")
+    lists = {k: v for k, v in lists.items() if k != "l2"}
+    hass.config_entries.async_update_entry(entry, options={"lists": lists})
+    await hass.async_block_till_done()
+    assert not devs.async_get_device({(DOMAIN, f"{entry.entry_id}_l2")})
+    assert not reg.async_get_entity_id("text", DOMAIN, f"{entry.entry_id}_l2_find")

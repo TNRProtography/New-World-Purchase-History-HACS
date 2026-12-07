@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.3.2, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
+**Status: version 0.3.3, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
 
 ## What you get
 
@@ -79,9 +79,10 @@ Changes are kept when you choose **Save and close**. When you remove products, s
 
 | Entity | What it shows |
 | --- | --- |
-| *Product* *Store* | The price of one, without Club+, in NZD. A deal such as "2 for $8" counts as $4.00 each. For things sold by weight it is per kg. |
-| *Product* *Store* Club+ | The same for a Club+ member, if that's turned on for the store. |
-| *Product* cheapest | On lists with more than one store: the lowest price of the list's stores, and which store has it. |
+| *Product* *Store* | The price of one, without Club+, in NZD. A deal such as "2 for $8" counts as $4.00 each. For things sold by weight it is per kg. Where the list tracks Club+ prices at that store, the Club+ price is an attribute of the same sensor. |
+| *Product* cheapest | On lists with more than one store: the lowest price of the list's stores, and which store has it, with the lowest Club+ price as an attribute. |
+
+The Club+ attributes are `club_price`, `club_deal`, `club_you_pay_for_deal`, `club_saves` (how much less than without Club+), and the same 31-day figures with `club_` in front, such as `club_lowest_31_days` and `club_lowest_in_31_days`. The graph is of the price without Club+.
 
 Attributes include the shelf price, the deal spelled out ("2 for $8.00: you pay $8.00 for 2, $4.00 each") and what you pay to get it, the unit price, the lowest, highest and average price over the last 31 days, the day of the lowest, `lowest_in_31_days` (true when today's price is the lowest of the last 31 days), and the product's picture. Prices are kept as long-term statistics, so Home Assistant's history graphs show them over months.
 

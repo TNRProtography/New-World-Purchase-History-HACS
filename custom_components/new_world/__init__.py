@@ -110,9 +110,17 @@ async def _async_setup_prices(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
+    entry.async_on_unload(entry.add_update_listener(_async_prices_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PRICE_PLATFORMS)
     return True
+
+
+async def _async_prices_changed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """The watch lists changed: add and take away entities in place, then look up any new product's price."""
+    coordinator = entry.runtime_data
+    coordinator.async_sync()
+    coordinator.async_sync_devices()
+    await coordinator.async_refresh()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NewWorldConfigEntry) -> bool:

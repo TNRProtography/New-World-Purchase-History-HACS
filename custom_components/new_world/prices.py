@@ -7,7 +7,11 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from collections.abc import Callable
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -95,6 +99,50 @@ class PriceCoordinator(DataUpdateCoordinator[dict]):
         self.last_check: datetime | None = None
         self.last_problem: str | None = None
         self._force = False
+        # for each kind of entity: what makes them, and how to add more without reloading
+        self._makers: dict[str, tuple[Callable[[], list], Callable[[list], None]]] = {}
+        self._live: dict[str, set[str]] = {}
+
+    # ---- entities follow the watch lists without reloading
+
+    @callback
+    def async_register(self, domain: str, make: Callable[[], list], add: Callable[[list], None]) -> None:
+        self._makers[domain] = (make, add)
+        self.async_sync(domain)
+
+    @callback
+    def async_sync(self, only: str | None = None) -> None:
+        """Add entities for what is new on the watch lists and take away those for what has gone. Done in
+        place, so that adding a product doesn't reload everything (which would fill Activity with changes)."""
+        registry = er.async_get(self.hass)
+        mine = er.async_entries_for_config_entry(registry, self.config_entry.entry_id)
+        for domain, (make, add) in self._makers.items():
+            if only and domain != only:
+                continue
+            entities = make()
+            keep = {e.unique_id for e in entities}
+            for ent in mine:
+                if ent.domain == domain and ent.unique_id not in keep:
+                    registry.async_remove(ent.entity_id)
+            live = self._live.get(domain, set()) & keep
+            if new := [e for e in entities if e.unique_id not in live]:
+                add(new)
+            self._live[domain] = keep
+
+    @callback
+    def async_sync_devices(self) -> None:
+        """A watch list's device follows its name, and goes when the list does."""
+        entry = self.config_entry
+        lists = watch_lists(entry)
+        registry = dr.async_get(self.hass)
+        for dev in dr.async_entries_for_config_entry(registry, entry.entry_id):
+            lid = next(
+                (i[1].removeprefix(f"{entry.entry_id}_") for i in dev.identifiers if i[0] == DOMAIN), None
+            )
+            if lid not in lists:
+                registry.async_remove_device(dev.id)
+            elif dev.name != (name := f"Watch list: {lists[lid].get('name') or lid}"):
+                registry.async_update_device(dev.id, name=name)
 
     # ---- what is kept
 

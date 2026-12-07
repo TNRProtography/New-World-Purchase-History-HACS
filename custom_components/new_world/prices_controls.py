@@ -12,7 +12,6 @@ from homeassistant.components.text import TextEntity, TextMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -40,21 +39,11 @@ def _signal(key: str) -> str:
     return f"{DOMAIN}_picks_{key}"
 
 
-def cleanup(hass: HomeAssistant, entry: ConfigEntry, domain: str, keep: set[str]) -> None:
-    """Take away this kind of control for lists that no longer exist."""
-    registry = er.async_get(hass)
-    for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if ent.domain == domain and ent.unique_id not in keep:
-            registry.async_remove(ent.entity_id)
-
-
 async def _setup(
     hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback, domain: str, kinds: list[Callable]
 ) -> None:
     coord: PriceCoordinator = entry.runtime_data
-    entities = [kind(coord, lid) for lid in watch_lists(entry) for kind in kinds]
-    cleanup(hass, entry, domain, {e.unique_id for e in entities})
-    add(entities)
+    coord.async_register(domain, lambda: [kind(coord, lid) for lid in watch_lists(entry) for kind in kinds], add)
 
 
 async def setup_text(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
@@ -96,6 +85,8 @@ class _Control(Entity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(async_dispatcher_connect(self.hass, _signal(self.pick_key), self._changed_elsewhere))
+        # the list changed (a product added, say), or prices were checked
+        self.async_on_remove(self.coord.async_add_listener(self._changed_elsewhere))
 
     @callback
     def _changed_elsewhere(self) -> None:
@@ -126,7 +117,9 @@ class FindProduct(_Control, TextEntity):
 
     @property
     def native_value(self) -> str:
-        return self.picks["query"]
+        # Always empty: the box is for typing into, and what was found shows in "Search results". Keeping it
+        # the same also keeps each search out of the list's Activity.
+        return ""
 
     async def async_set_value(self, value: str) -> None:
         query = " ".join((value or "").split())
