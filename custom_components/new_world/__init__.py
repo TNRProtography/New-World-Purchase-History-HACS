@@ -31,6 +31,8 @@ from .const import (
     DEFAULT_SSO_URL,
     DEFAULT_TOKEN_URL,
     DOMAIN,
+    CARDS_FILE,
+    CARDS_URL,
     KIND_PRICES,
     SERVICE_CHECK_PRICES,
     SERVICE_GET_ORDERS,
@@ -99,7 +101,31 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 await coord.async_check_now()
 
     hass.services.async_register(DOMAIN, SERVICE_CHECK_PRICES, check_prices, schema=vol.Schema({}))
+
+    # the dashboard cards: what they ask for, and the cards themselves, which Home Assistant loads by itself
+    from .prices_ws import async_setup as async_setup_ws
+
+    async_setup_ws(hass)
+    await _async_register_cards(hass)
     return True
+
+
+async def _async_register_cards(hass: HomeAssistant) -> None:
+    """Serve the cards' file and have every dashboard load it. The version in the address makes browsers
+    fetch the new file after an update instead of keeping an old one."""
+    from pathlib import Path
+
+    if hass.http is None:
+        return
+    from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, add_extra_js_url
+    from homeassistant.components.http import StaticPathConfig
+    from homeassistant.loader import async_get_integration
+
+    path = Path(__file__).parent / "frontend" / CARDS_FILE
+    version = (await async_get_integration(hass, DOMAIN)).version
+    await hass.http.async_register_static_paths([StaticPathConfig(CARDS_URL, str(path), False)])
+    if DATA_EXTRA_MODULE_URL in hass.data:
+        add_extra_js_url(hass, f"{CARDS_URL}?v={version}")
 
 
 async def _async_setup_prices(hass: HomeAssistant, entry: ConfigEntry) -> bool:

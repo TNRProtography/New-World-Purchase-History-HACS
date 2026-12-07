@@ -4,7 +4,7 @@ Brings your own New World shops, online and in store, into Home Assistant: what 
 
 **This is not made or supported by New World or Foodstuffs.** It reads your account the way your browser does, through parts of their website that are not meant for other software. It can stop working whenever they change the site, their terms forbid reverse engineering their service, and they can end an account's access for any reason. Using it is your decision.
 
-**Status: version 0.3.3, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
+**Status: version 0.4.0, experimental.** Reading shops has been used against the real site: it has fetched in-store shops with their items and pictures. Signing in with an email and password is new in this version. It was written from the Club+ login page's own code and passes its tests against a stand-in for Club+ and New World, and the Club+ half (the pass, the password and the one-time code) has since worked against the real site. The last step, where New World starts its session, was corrected in 0.2.1 from New World's own page code and **has not yet been confirmed against the real site**.
 
 ## What you get
 
@@ -79,10 +79,10 @@ Changes are kept when you choose **Save and close**. When you remove products, s
 
 | Entity | What it shows |
 | --- | --- |
-| *Product* *Store* | The price of one, without Club+, in NZD. A deal such as "2 for $8" counts as $4.00 each. For things sold by weight it is per kg. Where the list tracks Club+ prices at that store, the Club+ price is an attribute of the same sensor. |
-| *Product* cheapest | On lists with more than one store: the lowest price of the list's stores, and which store has it, with the lowest Club+ price as an attribute. |
+| *Product* *Store* | What you pay for one, in NZD. Where the list tracks Club+ at that store this is the Club+ price; elsewhere it is the price without Club+. A deal such as "2 for $8" counts as $4.00 each. For things sold by weight it is per kg. |
+| *Product* cheapest | On lists with more than one store: the lowest of what you pay at each store, and which store has it. |
 
-The Club+ attributes are `club_price`, `club_deal`, `club_you_pay_for_deal`, `club_saves` (how much less than without Club+), and the same 31-day figures with `club_` in front, such as `club_lowest_31_days` and `club_lowest_in_31_days`. The graph is of the price without Club+.
+`price_is` says which price the sensor shows. Where it is the Club+ price, `price_without_club` and `club_saves` (how much less Club+ is) are attributes too, and the 31-day figures and graph are of the Club+ price.
 
 Attributes include the shelf price, the deal spelled out ("2 for $8.00: you pay $8.00 for 2, $4.00 each") and what you pay to get it, the unit price, the lowest, highest and average price over the last 31 days, the day of the lowest, `lowest_in_31_days` (true when today's price is the lowest of the last 31 days), and the product's picture. Prices are kept as long-term statistics, so Home Assistant's history graphs show them over months.
 
@@ -112,6 +112,32 @@ How it works, and what isn't checked yet:
 - The price on a shop's line is taken to be for the whole line (for example 2 milk), so "paid each" is that divided by the quantity. This hasn't been checked against a real receipt yet.
 - Product pictures in the search results depend on Home Assistant showing pictures in a form's text. If they don't show, the name, size and price still do.
 - It checks once a day, one request per store for up to 40 products, a couple of seconds apart. Restarting Home Assistant doesn't trigger an extra check.
+
+## Dashboard cards (new in 0.4.0)
+
+The integration comes with its own cards, so you can build your own dashboards. Edit a dashboard, choose **Add card** and search for **New World**. Nothing else needs installing: the cards load with the integration (if a card shows as "custom element doesn't exist" straight after updating, refresh the browser).
+
+![The New World cards](docs/cards-mockup.png)
+
+*The cards drawn with sample data.*
+
+| Card | What it shows | Options |
+| --- | --- | --- |
+| `custom:new-world-product-card` | One product: picture, name, size, what you pay with the shelf price crossed out when it's on special, the deal, 31-day low, average and high, and a graph of what you pay against the shelf price over 31, 90 or 365 days. | `product` (pick it in the card editor), `picker: false` to hide the product chooser on the card, `days` |
+| `custom:new-world-search-card` | Search New World, or paste a product link, and press **+ Track** to add it to a watch list. | `list_id` |
+| `custom:new-world-prices-card` | Every tracked product's price, with deals and 31-day lows marked. Tap one for its history. | `list_id`, `store_id`, `sort: name / price / deals` |
+| `custom:new-world-specials-card` | Tracked products on special right now, with what you save. | `list_id`, `store_id` |
+| `custom:new-world-basket-card` | What your watch list costs at each of its stores, counting only things every store sells. | `list_id` |
+| `custom:new-world-summary-card` | Spent and saved, per person, over a number of days. "Saved" compares what you paid for tracked products with their 31-day average. | `days` (30) |
+| `custom:new-world-last-shop-card` | Each person's latest shop and its items. | |
+
+The cards update by themselves when prices are checked or a new shop comes in.
+
+Good to know:
+
+- The cards have been tried in a stand-in page, not yet inside a real Home Assistant dashboard. Please say if one looks wrong.
+- The shelf-price line on the graph starts from 0.4.0; before that, only what you pay was kept.
+- "Saved" only counts tracked products bought after tracking started.
 
 ## Install
 

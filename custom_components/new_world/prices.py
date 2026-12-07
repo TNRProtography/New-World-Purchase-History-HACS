@@ -56,7 +56,7 @@ def issue_id(list_id: str, store_id: str, product_id: str) -> str:
 
 def stats(points: dict[str, list], which: int, until: date | None = None, days: int = STATS_DAYS) -> dict | None:
     """Lowest, highest and average over the days up to and including `until` (today by default).
-    which: 0 for the price anyone pays, 1 for the Club+ price."""
+    which: 0 for the price anyone pays, 1 for the Club+ price, 2 for the shelf price (no specials)."""
     until = until or dt_util.now().date()
     start = (until - timedelta(days=days - 1)).isoformat()
     got = [
@@ -102,6 +102,7 @@ class PriceCoordinator(DataUpdateCoordinator[dict]):
         # for each kind of entity: what makes them, and how to add more without reloading
         self._makers: dict[str, tuple[Callable[[], list], Callable[[list], None]]] = {}
         self._live: dict[str, set[str]] = {}
+        self.found: dict[str, dict] = {}         # products the cards' searches found, to add by id
 
     # ---- entities follow the watch lists without reloading
 
@@ -226,7 +227,7 @@ class PriceCoordinator(DataUpdateCoordinator[dict]):
                     key = pair(sid, pid)
                     if item := got.get(pid):
                         self.latest[key] = {**item, "checked": dt_util.utcnow().isoformat()}
-                        self.history.setdefault(key, {})[today] = [item["price"], item["club_price"]]
+                        self.history.setdefault(key, {})[today] = [item["price"], item["club_price"], item["shelf"]]
                         self.missing.pop(key, None)
                         self.kept.discard(key)
                     else:
@@ -339,6 +340,60 @@ class PriceCoordinator(DataUpdateCoordinator[dict]):
             "quantity": qty,
             "paid_each": each,
         }
+
+    def club_at(self, store_id: str) -> bool:
+        """Whether any watch list tracks Club+ prices at this store (then what you pay there is the Club+ price)."""
+        return any(
+            lst.get("stores", {}).get(store_id, {}).get("club") for lst in watch_lists(self.config_entry).values()
+        )
+
+    def _shops(self, days: int) -> list[tuple[str, dict]]:
+        """(person, shop) for every account's shops in the last `days` days."""
+        from .coordinator import NewWorldCoordinator, _when
+
+        since = dt_util.utcnow() - timedelta(days=days)
+        out = []
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            coord = getattr(entry, "runtime_data", None)
+            if isinstance(coord, NewWorldCoordinator):
+                out.extend((entry.title, o) for o in coord.data or [] if (t := _when(o)) and t >= since)
+        return out
+
+    def spent(self, days: int = 30) -> dict:
+        """What each person spent in the last `days` days, and everyone together."""
+        people: dict[str, float] = {}
+        for who, order in self._shops(days):
+            people[who] = round(people.get(who, 0) + (order.get("total") or 0), 2)
+        return {"people": people, "total": round(sum(people.values()), 2)}
+
+    def saved(self, days: int = 30) -> dict:
+        """For tracked products bought in the last `days` days: how much less than the average price over the
+        31 days before was paid, times how many. Negative when more than usual was paid."""
+        from .coordinator import _when
+
+        people: dict[str, float] = {}
+        items = 0
+        for who, order in self._shops(days):
+            day = dt_util.as_local(_when(order)).date()
+            for item in order.get("items") or []:
+                pid, paid = item.get("product_id"), item.get("price")
+                if not pid or paid is None:
+                    continue
+                key = pair(order.get("store_id") or "", pid)
+                if key not in self.history:
+                    key = next((k for k in self.history if k.endswith(f"|{pid}")), "")
+                if not key:
+                    continue
+                which = 1 if self.club_at(key.split("|", 1)[0]) else 0
+                then = stats(self.history[key], which, until=day)
+                if not then:
+                    continue
+                qty = item.get("quantity")
+                qty = qty if isinstance(qty, (int, float)) and qty > 0 else 1
+                each = paid / qty
+                people[who] = round(people.get(who, 0) + (then["average"] - each) * qty, 2)
+                items += 1
+        return {"people": people, "total": round(sum(people.values()), 2), "items": items}
 
     def compare(self, key: str, product_id: str, which: int) -> dict:
         """How the latest purchase of a product compares with this store's prices in the 31 days before it."""

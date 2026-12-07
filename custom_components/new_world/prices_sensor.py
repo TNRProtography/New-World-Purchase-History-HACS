@@ -94,8 +94,8 @@ def _window(window: dict | None, value: float | None, prefix: str = "") -> dict[
 
 
 class ProductPrice(_Base):
-    """The price of one of something at one store today, without Club+. A deal such as "2 for $5" counts as
-    $2.50. Where the list tracks Club+ prices at this store, the Club+ price and its figures are attributes."""
+    """What one of something costs at one store today: the Club+ price where the list tracks Club+ prices
+    there, otherwise the price without Club+. A deal such as "2 for $5" counts as $2.50."""
 
     _unrecorded_attributes = frozenset({"image", "product_page", "last_checked"})
 
@@ -119,20 +119,22 @@ class ProductPrice(_Base):
 
     @property
     def native_value(self) -> float | None:
-        return (self._now or {}).get("price")
+        now = self._now or {}
+        return now.get("club_price") if self.club and now.get("club_price") is not None else now.get("price")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         now = self._now or {}
         coord = self.coordinator
-        deal = now.get("deal")
+        club = self.club
+        deal = (now.get("club_deal") or now.get("deal")) if club else now.get("deal")
         per = now.get("per") or "each"
-        points = coord.history.get(self.key, {})
-        window = stats(points, 0)
+        window = stats(coord.history.get(self.key, {}), 1 if club else 0)
         missing = coord.missing.get(self.key)
         out: dict[str, Any] = {
             "product_id": self.product_id,
             "store": coord.store(self.store_id)["name"],
+            "price_is": "Club+ price" if club else "price without Club+",
             "per": per,
             "size": now.get("size") or self._info.get("size"),
             "brand": now.get("brand") or self._info.get("brand"),
@@ -143,27 +145,23 @@ class ProductPrice(_Base):
             "you_pay_for_deal": deal["total"] if deal else None,
             "unit_price": now.get("unit_price"),
         }
-        if self.club:
-            club_deal = now.get("club_deal") or deal
-            club = now.get("club_price")
+        if club:
+            price = now.get("price")
+            value = self.native_value
             out |= {
-                "club_price": club,
-                "club_deal": describe_deal(club_deal, per),
-                "club_you_pay_for_deal": club_deal["total"] if club_deal else None,
-                "club_saves": round(now["price"] - club, 2) if club is not None and now.get("price") is not None else None,
+                "price_without_club": price,
+                "club_saves": round(price - value, 2) if price is not None and value is not None else None,
             }
         out |= {"sold_here": not missing, "not_sold_since": missing}
         out |= _window(window, self.native_value)
         out["days_of_history"] = window["days"] if window else 0
-        if self.club:
-            out |= _window(stats(points, 1), now.get("club_price"), "club_")
         out |= {
             "last_checked": now.get("checked"),
             "image": now.get("image") or self._info.get("image"),
             "product_page": product_page(self.product_id),
         }
         # a Club+ member is taken to have paid the Club+ price
-        out.update(coord.compare(self.key, self.product_id, 1 if self.club else 0))
+        out.update(coord.compare(self.key, self.product_id, 1 if club else 0))
         return out
 
 
@@ -178,9 +176,9 @@ class Cheapest(_Base):
         self._attr_unique_id = f"{coord.config_entry.entry_id}_{list_id}_{product_id}_cheapest"
         self._attr_name = f"{self._label()} cheapest"
 
-    def _rows(self, club: bool = False) -> list[dict]:
-        """The list's stores with a price today, cheapest first. club: only stores with Club+ prices tracked,
-        at their Club+ price."""
+    def _rows(self) -> list[dict]:
+        """The list's stores with a price today, cheapest first, each at what you pay there (the Club+ price
+        where the list tracks Club+ prices at that store)."""
         coord = self.coordinator
         lst = watch_lists(coord.config_entry).get(self.list_id, {})
         rows = []
@@ -191,23 +189,11 @@ class Cheapest(_Base):
             now = coord.latest.get(key)
             if not now or key in coord.missing:
                 continue
-            if club and not lst.get("stores", {}).get(sid, {}).get("club"):
-                continue
-            price = now.get("club_price" if club else "price")
+            club = bool(lst.get("stores", {}).get(sid, {}).get("club"))
+            price = now.get("club_price") if club and now.get("club_price") is not None else now.get("price")
             if price is not None:
-                rows.append({"store": coord.store(sid)["name"], "price": price, "key": key})
+                rows.append({"store": coord.store(sid)["name"], "price": price, "club": club, "key": key})
         return sorted(rows, key=lambda r: r["price"])
-
-    @staticmethod
-    def _daily(coord: PriceCoordinator, rows: list[dict], which: int) -> dict[str, list]:
-        """The lowest of the list's stores on each day."""
-        daily: dict[str, list] = {}
-        for r in rows:
-            for day, v in coord.history.get(r["key"], {}).items():
-                if isinstance(v, list) and len(v) > which and v[which] is not None:
-                    best = daily.get(day, [None])[0]
-                    daily[day] = [v[which] if best is None else min(best, v[which])]
-        return daily
 
     @property
     def native_value(self) -> float | None:
@@ -217,17 +203,22 @@ class Cheapest(_Base):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         coord = self.coordinator
-        rows, club = self._rows(), self._rows(club=True)
+        rows = self._rows()
+        # the lowest of the list's stores on each day, each at what you pay there
+        daily: dict[str, list] = {}
+        for r in rows:
+            which = 1 if r["club"] else 0
+            for day, v in coord.history.get(r["key"], {}).items():
+                if isinstance(v, list) and len(v) > which and v[which] is not None:
+                    best = daily.get(day, [None])[0]
+                    daily[day] = [v[which] if best is None else min(best, v[which])]
         out: dict[str, Any] = {
             "product_id": self.product_id,
             "store": rows[0]["store"] if rows else None,
-            "stores": [{k: r[k] for k in ("store", "price")} for r in rows],
+            "is_club_price": rows[0]["club"] if rows else None,
+            "stores": [{"store": r["store"], "price": r["price"], "club_price": r["club"]} for r in rows],
         }
-        if club:
-            out |= {"club_price": club[0]["price"], "club_store": club[0]["store"]}
-        out |= _window(stats(self._daily(coord, rows, 0), 0), self.native_value)
-        if club:
-            out |= _window(stats(self._daily(coord, club, 1), 0), club[0]["price"], "club_")
+        out |= _window(stats(daily, 0), self.native_value)
         out |= {
             "image": self._info.get("image"),
             "checked": dt_util.as_local(coord.last_check).isoformat() if coord.last_check else None,

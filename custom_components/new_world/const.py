@@ -77,3 +77,7 @@ HISTORY_DAYS = 400            # daily prices kept by the integration itself
 STORES_REFRESH_DAYS = 7
 SEARCH_RESULTS = 15
 SERVICE_CHECK_PRICES = "check_prices"
+
+# the dashboard cards, served by Home Assistant and loaded by every dashboard
+CARDS_FILE = "new-world-cards.js"
+CARDS_URL = "/new_world/" + CARDS_FILE

@@ -219,17 +219,19 @@ async def test_tracker_sensors_and_not_sold(hass, aioclient_mock):
 
     # Club+ is part of the same sensor, not a sensor of its own
     grey_choc = hass.states.get(eid(f"l1_s-grey_{CHOC}"))
-    assert float(grey_choc.state) == 5.49
+    # Greymouth tracks Club+, so the Club+ price is the main number
+    assert float(grey_choc.state) == 3.99
     ca = grey_choc.attributes
-    assert ca["club_price"] == 3.99 and "Club+" in ca["club_deal"] and ca["club_saves"] == 1.5
-    assert ca["club_lowest_31_days"] == 3.99 and ca["club_lowest_in_31_days"] is True
+    assert ca["price_is"] == "Club+ price" and ca["price_without_club"] == 5.49
+    assert "Club+" in ca["deal"] and ca["club_saves"] == 1.5
+    assert ca["lowest_31_days"] == 3.99 and ca["lowest_in_31_days"] is True
     assert not any(u.endswith("_club") for u in ents)
     # Hokitika doesn't track Club+ prices
-    assert "club_price" not in hok_milk.attributes
+    assert hok_milk.attributes["price_is"] == "price without Club+" and "club_saves" not in hok_milk.attributes
 
     cheapest = hass.states.get(eid(f"l1_{MILK}_cheapest"))
     assert float(cheapest.state) == 4.0 and cheapest.attributes["store"] == "New World Hokitika"
-    assert cheapest.attributes["club_price"] == 4.79 and cheapest.attributes["club_store"] == "New World Greymouth"
+    assert "club_store" not in cheapest.attributes
     mince = hass.states.get(eid(f"l1_{MINCE}_cheapest"))
     assert float(mince.state) == 17.99
 
@@ -392,7 +394,7 @@ async def test_keep_watching_and_failed_check(hass, aioclient_mock):
     assert coord.last_problem
     reg = er.async_get(hass)
     eid = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}")
-    assert float(hass.states.get(eid).state) == 5.49
+    assert float(hass.states.get(eid).state) == 3.99
     assert not ir.async_get(hass).async_get_issue(DOMAIN, iid)   # kept: not asked again
 
 
@@ -441,7 +443,7 @@ async def test_controls_on_the_list_page(hass, aioclient_mock):
     assert milk not in changes and find not in changes and pick not in changes
     # its price shows straight away, and the results now say it's on the list
     sensor = reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{CHOC}")
-    assert float(hass.states.get(sensor).state) == 5.49
+    assert float(hass.states.get(sensor).state) == 3.99
     assert hass.states.get(results).state.endswith("(on this list)")
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call("button", "press", {"entity_id": add}, blocking=True)
@@ -472,7 +474,7 @@ async def test_old_club_sensors_go(hass, aioclient_mock):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert not reg.async_get(old.entity_id)
-    assert hass.states.get(main.entity_id).attributes["club_price"] == 3.99
+    assert float(hass.states.get(main.entity_id).state) == 3.99
 
 
 async def test_list_rename_and_delete_follow_without_reload(hass, aioclient_mock):
@@ -499,3 +501,90 @@ async def test_list_rename_and_delete_follow_without_reload(hass, aioclient_mock
     await hass.async_block_till_done()
     assert not devs.async_get_device({(DOMAIN, f"{entry.entry_id}_l2")})
     assert not reg.async_get_entity_id("text", DOMAIN, f"{entry.entry_id}_l2_find")
+
+
+# ---------------------------------------------------------------- what the dashboard cards ask for
+
+
+async def test_cards_websocket(hass, aioclient_mock, hass_ws_client):
+    account_stand_in(aioclient_mock, paid=9.58, qty=2)
+    stand_in(aioclient_mock)
+    acct = MockConfigEntry(domain=DOMAIN, title="Dean", unique_id="123",
+                           data={"name": "Dean", "since": "2026-01-01", "cookie": "a=b"})
+    acct.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(acct.entry_id)
+    entry = tracker_entry(products=(MILK, CHOC), stores=("s-grey", "s-hok"))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    # milk cost 5.29 on average over the month before the shop
+    for back in range(2, 6):
+        day = (dt_util.now().date() - timedelta(days=back)).isoformat()
+        coord.history[f"s-grey|{MILK}"][day] = [5.29, 5.29, 5.29]
+    ws = await hass_ws_client(hass)
+
+    await ws.send_json({"id": 1, "type": "new_world/products"})
+    r = (await ws.receive_json())["result"]
+    assert [x["name"] for x in r["lists"]] == ["Basics"]
+    by = {(p["store_id"], p["product_id"]): p for p in r["products"]}
+    choc = by[("s-grey", CHOC)]
+    assert choc["price"] == 3.99 and choc["price_without_club"] == 5.49 and choc["club"] is True
+    assert "Club+" in choc["deal"] and choc["entity_id"].startswith("sensor.")
+    assert by[("s-hok", CHOC)]["sold_here"] is False
+    hok_milk = by[("s-hok", MILK)]
+    assert hok_milk["price"] == 4.0 and hok_milk["deal_total"] == 8.0 and hok_milk["shelf"] == 4.99
+
+    await ws.send_json({"id": 2, "type": "new_world/history", "store_id": "s-grey", "product_id": CHOC, "days": 31})
+    r = (await ws.receive_json())["result"]
+    assert r["club"] is True and r["points"][-1]["pay"] == 3.99 and r["points"][-1]["shelf"] == 5.49
+
+    await ws.send_json({"id": 3, "type": "new_world/search", "list_id": "l1", "query": "mince"})
+    r = (await ws.receive_json())["result"]
+    assert r["store"] == "New World Greymouth"
+    assert [(x["product_id"], x["on_list"]) for x in r["results"]] == [(MINCE, False)]
+
+    await ws.send_json({"id": 4, "type": "new_world/add", "list_id": "l1", "product_id": MINCE})
+    assert (await ws.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert MINCE in entry.options["lists"]["l1"]["products"]
+    reg = er.async_get(hass)
+    assert reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_l1_s-grey_{MINCE}")
+
+    # only things found by a search can be added
+    await ws.send_json({"id": 5, "type": "new_world/add", "list_id": "l1", "product_id": "nope"})
+    assert (await ws.receive_json())["error"]["code"] == "not_found"
+
+    await ws.send_json({"id": 6, "type": "new_world/remove", "list_id": "l1", "product_id": MINCE})
+    assert (await ws.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert MINCE not in entry.options["lists"]["l1"]["products"]
+    assert f"s-grey|{MINCE}" in coord.history  # history kept
+
+    await ws.send_json({"id": 7, "type": "new_world/summary", "days": 30})
+    r = (await ws.receive_json())["result"]
+    assert r["spent"]["people"] == {"Dean": 9.58} and r["spent"]["total"] == 9.58
+    # 2 milk at 4.79 against a 5.29 average: 1.00 saved
+    assert r["saved"]["total"] == 1.0 and r["saved"]["people"] == {"Dean": 1.0}
+
+    await ws.send_json({"id": 8, "type": "new_world/shops"})
+    r = (await ws.receive_json())["result"]
+    shop = r["people"][0]
+    assert shop["account"] == "Dean" and shop["total"] == 9.58 and shop["items"][0]["name"] == "Blue Milk"
+
+
+async def test_cards_script_served(hass, aioclient_mock, hass_client):
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.new_world.const import CARDS_URL
+
+    assert await async_setup_component(hass, "http", {})
+    stand_in(aioclient_mock)
+    entry = tracker_entry(products=(MILK,), stores=("s-grey",))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_client()
+    resp = await client.get(CARDS_URL)
+    assert resp.status == 200
+    assert "new-world-product-card" in await resp.text()
