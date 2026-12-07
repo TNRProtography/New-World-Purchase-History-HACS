@@ -25,12 +25,14 @@ from .api import (
     WrongPassword,
 )
 from .coordinator import check_minutes
+from .prices_flow import PriceOptionsFlow, PriceSetupMixin
 from .const import (
     CONF_CLUB,
     CONF_CODE,
     CONF_COOKIE,
     CONF_DEVICE,
     CONF_EMAIL,
+    CONF_KIND,
     CONF_MINUTES,
     CONF_LIST_URL,
     CONF_NAME,
@@ -46,6 +48,7 @@ from .const import (
     DEFAULT_SSO_URL,
     DEFAULT_TOKEN_URL,
     DOMAIN,
+    KIND_PRICES,
 )
 
 _SECRET = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
@@ -87,7 +90,7 @@ def _cookie_schema(d: dict[str, Any], first_time: bool) -> vol.Schema:
     return vol.Schema(fields)
 
 
-class NewWorldConfigFlow(ConfigFlow, domain=DOMAIN):
+class NewWorldConfigFlow(PriceSetupMixin, ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     def __init__(self) -> None:
@@ -152,7 +155,7 @@ class NewWorldConfigFlow(ConfigFlow, domain=DOMAIN):
     # ---- first time
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["password", "cookie"])
+        return self.async_show_menu(step_id="user", menu_options=["password", "cookie", "prices"])
 
     async def async_step_password(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return await self._password_step("password", user_input, {})
@@ -251,6 +254,8 @@ class NewWorldConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        if config_entry.data.get(CONF_KIND) == KIND_PRICES:
+            return PriceOptionsFlow()
         return NewWorldOptionsFlow()
 
 

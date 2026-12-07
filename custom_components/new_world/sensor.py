@@ -11,11 +11,16 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import CONF_KIND, DOMAIN, KIND_PRICES
 from .coordinator import NewWorldCoordinator, _when, public
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
+    if entry.data.get(CONF_KIND) == KIND_PRICES:
+        from .prices_sensor import async_setup_prices
+
+        await async_setup_prices(hass, entry, async_add_entities)
+        return
     coord: NewWorldCoordinator = entry.runtime_data
     async_add_entities([LastShop(coord), ShopsKept(coord), Spent30Days(coord)])
 

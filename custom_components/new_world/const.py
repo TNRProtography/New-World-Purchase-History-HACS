@@ -55,3 +55,25 @@ USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
+
+# ---- Price tracker
+# A second kind of entry, made with "Add service": it follows prices of chosen products at chosen stores.
+# Its requests were read from open-source tools that use New World's site (2026) and have not yet been
+# checked from Home Assistant against the real site.
+CONF_KIND = "kind"
+KIND_PRICES = "prices"
+PRICE_TRACKER_ID = "price_tracker"
+CONF_LISTS = "lists"
+GUEST_TOKEN_URL = SITE + "/api/user/get-current-user"
+STORES_URL = API + "/v1/edge/store"
+PRODUCTS_URL = API + "/v1/edge/search/paginated/products"
+PRODUCT_PAGE = SITE + "/shop/product/{slug}"
+PRICE_CHECK_HOURS = 24        # prices are looked up once a day
+PRICE_RETRY_MINUTES = 60      # ...and an hour later if a check didn't work
+PRICE_BATCH = 40              # products asked about in one request
+PRICE_PAUSE_SECONDS = 2.0     # between requests, to be gentle
+STATS_DAYS = 31               # the window for lowest, highest and average
+HISTORY_DAYS = 400            # daily prices kept by the integration itself
+STORES_REFRESH_DAYS = 7
+SEARCH_RESULTS = 15
+SERVICE_CHECK_PRICES = "check_prices"
