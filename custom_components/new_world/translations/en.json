@@ -178,9 +178,9 @@
       },
       "results": {
         "title": "Pick products",
-        "description": "At {store}:\n\n{results}",
+        "description": "At {store}. The pictures are only to look at: to add a product, **tick its number in the list below**, then press Submit.\n\n{results}",
         "data": {
-          "products": "Add these to the list"
+          "products": "Tick the products to add"
         }
       },
       "paste": {

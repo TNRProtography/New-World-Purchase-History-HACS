@@ -74,9 +74,9 @@ def _line(item: dict) -> str:
 def _picture_list(items: list[dict]) -> str:
     """The search results with their pictures, for the text above the choices."""
     rows = []
-    for item in items:
+    for n, item in enumerate(items, 1):
         pic = f"<img src=\"{item['image']}\" width=\"48\" height=\"48\"> " if item.get("image") else ""
-        rows.append(f"{pic}**{item.get('name') or item['product_id']}** · {' · '.join(_line(item).split(' · ')[1:])}")
+        rows.append(f"**{n}.** {pic}**{item.get('name') or item['product_id']}** · {' · '.join(_line(item).split(' · ')[1:])}")
     return "\n\n".join(rows)
 
 
@@ -333,9 +333,10 @@ class PriceOptionsFlow(OptionsFlow):
         have = self._cur["products"]
         choices = [
             selector.SelectOptionDict(
-                value=i["product_id"], label=_line(i) + (" (already on this list)" if i["product_id"] in have else "")
+                value=i["product_id"],
+                label=f"{n}. {_line(i)}" + (" (already on this list)" if i["product_id"] in have else ""),
             )
-            for i in self._found
+            for n, i in enumerate(self._found, 1)
         ]
         return self.async_show_form(
             step_id="results",

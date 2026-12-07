@@ -266,6 +266,9 @@ async def test_tracker_options_search_paste_remove(hass, aioclient_mock):
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"query": "chocolate"})
     assert r["step_id"] == "results"
     assert "Chocolate Block" in r["description_placeholders"]["results"]
+    assert r["description_placeholders"]["results"].startswith("**1.**")
+    (choice,) = r["data_schema"].schema["products"].config["options"]
+    assert choice["label"].startswith("1. Chocolate Block")
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"products": [CHOC]})
     assert r["step_id"] == "list"
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "paste"})
